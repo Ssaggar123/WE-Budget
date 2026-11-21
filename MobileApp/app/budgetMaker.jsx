@@ -871,7 +871,10 @@ export default function BudgetMaker({ onSaved }) {
 
       {/* Form content */}
             {/* Form content */}
-      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
+        style={{ flex: 1 }}
+      ></KeyboardAvoidingView>
         <ScrollView
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
