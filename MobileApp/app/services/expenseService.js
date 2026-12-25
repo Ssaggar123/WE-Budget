@@ -1,5 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-const BASE_URL = "http://10.176.81.104/api";
+import { BASE_URL } from "./config";
 const apiCall = async (method, endpoint, body = null) => {
   const token = await AsyncStorage.getItem("token");
   const headers = { "Content-Type": "application/json" };

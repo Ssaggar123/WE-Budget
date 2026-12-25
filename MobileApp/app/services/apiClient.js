@@ -1,7 +1,8 @@
 
 // apiClient.js
+import { BASE_URL } from "./config";
 
-const BASE_URL = "http://10.176.81.104:3000/api";
+
 
 // Generic fetch wrapper
 async function apiFetch(url, options = {}) {

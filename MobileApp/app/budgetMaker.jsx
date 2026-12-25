@@ -1,4 +1,4 @@
-import React, { useState, useRef, useCallback } from "react";
+import React, { useState, useRef, useCallback, useEffect } from "react";
 import {
   View,
   Text,
@@ -7,48 +7,181 @@ import {
   ScrollView,
   StyleSheet,
   Animated,
-  Dimensions,
   KeyboardAvoidingView,
   Platform,
   StatusBar,
   Alert,
   ActivityIndicator,
+  SafeAreaView,
+  useWindowDimensions,
 } from "react-native";
 import { saveBudgetPlan } from "./services/budgetMakerService";
 
-const { width } = Dimensions.get("window");
+const USE_NATIVE_DRIVER = Platform.OS !== "web";
 
-// ─── Design tokens ────────────────────────────────────────────────
+// ─── Design Tokens (Editorial Light) ──────────────────────────────
 const C = {
-  bg: "#0D0F14",
-  surface: "#161A23",
-  card: "#1E2330",
-  border: "#2A3045",
-  accent: "#6C63FF",
-  accentSoft: "#2D2B55",
-  green: "#2ECC71",
-  greenSoft: "#1A3D2B",
-  red: "#E74C3C",
-  redSoft: "#3D1A1A",
-  amber: "#F39C12",
-  amberSoft: "#3D2E0A",
-  text: "#FFFFFF",
-  textSub: "#8892A4",
-  textMuted: "#4A5568",
+  bg: "#F8F9FA",
+  surface: "#FFFFFF",
+  surfaceMuted: "#F1F5F9",
+  border: "#E2E8F0",
+  borderFocus: "#0F766E",
+  primary: "#0F766E",
+  primaryLight: "#F0FDFA",
+  primaryBorder: "#99F6E4",
+  text: "#0F172A",
+  textSub: "#475569",
+  textMuted: "#94A3B8",
+  success: "#15803D",
+  successBg: "#F0FDF4",
+  successBorder: "#BBF7D0",
+  warning: "#B45309",
+  danger: "#DC2626",
+  dangerBg: "#FEF2F2",
+  dangerBorder: "#FECACA",
 };
 
 const STEPS = [
-  { id: 0, label: "Income",    icon: "💼" },
-  { id: 1, label: "Housing",   icon: "🏠" },
-  { id: 2, label: "Transport", icon: "🚗" },
-  { id: 3, label: "Food",      icon: "🍽️" },
-  { id: 4, label: "Health",    icon: "❤️" },
-  { id: 5, label: "Savings",   icon: "🏦" },
-  { id: 6, label: "Summary",   icon: "📊" },
+  { id: 0, label: "Income" },
+  { id: 1, label: "Housing" },
+  { id: 2, label: "Transport" },
+  { id: 3, label: "Food" },
+  { id: 4, label: "Health" },
+  { id: 5, label: "Savings" },
+  { id: 6, label: "Review" },
 ];
 
-// ─── Animated Input Field ─────────────────────────────────────────
-function AnimatedField({
+const INITIAL_FORM = {
+  salary: "",
+  otherIncome: "",
+  rent: "",
+  utilities: "",
+  emi: "",
+  fuelTransport: "",
+  vehicleEmi: "",
+  groceries: "",
+  diningOut: "",
+  healthInsurance: "",
+  medicalExpenses: "",
+  savingsPct: "20",
+  investmentPct: "10",
+  entertainmentBudget: "",
+  miscBudget: "",
+};
+
+// ─── Cross-platform alert ─────────────────────────────────────────
+const showAlert = (title, message, buttons) => {
+  if (Platform.OS === "web") {
+    const text = message ? `${title}\n\n${message}` : title;
+    if (buttons && buttons.length > 1) {
+      const ok = window.confirm(text);
+      const target = ok
+        ? buttons.find((b) => b.style !== "cancel")
+        : buttons.find((b) => b.style === "cancel");
+      if (target && target.onPress) target.onPress();
+    } else {
+      window.alert(text);
+      if (buttons && buttons[0] && buttons[0].onPress) buttons[0].onPress();
+    }
+  } else {
+    Alert.alert(title, message, buttons);
+  }
+};
+
+// ─── Tactile Pressable Button ─────────────────────────────────────
+function PressScaleButton({
+  children,
+  onPress,
+  style,
+  disabled = false,
+  testID,
+  pressScale = 0.97,
+}) {
+  const scale = useRef(new Animated.Value(1)).current;
+
+  const handlePressIn = () => {
+    if (disabled) return;
+    Animated.spring(scale, {
+      toValue: pressScale,
+      useNativeDriver: USE_NATIVE_DRIVER,
+      speed: 45,
+      bounciness: 4,
+    }).start();
+  };
+
+  const handlePressOut = () => {
+    Animated.spring(scale, {
+      toValue: 1,
+      useNativeDriver: USE_NATIVE_DRIVER,
+      speed: 35,
+      bounciness: 6,
+    }).start();
+  };
+
+  return (
+    <Animated.View style={[{ transform: [{ scale }] }, style]}>
+      <TouchableOpacity
+        testID={testID}
+        onPress={onPress}
+        onPressIn={handlePressIn}
+        onPressOut={handlePressOut}
+        disabled={disabled}
+        activeOpacity={0.9}
+        style={styles.pressableFill}
+      >
+        {children}
+      </TouchableOpacity>
+    </Animated.View>
+  );
+}
+
+// ─── Animated Subtotal Callout ────────────────────────────────────
+function AnimatedCallout({ label, amount, variant = "neutral" }) {
+  const popAnim = useRef(new Animated.Value(0.95)).current;
+  const opacityAnim = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    Animated.parallel([
+      Animated.timing(opacityAnim, {
+        toValue: 1,
+        duration: 220,
+        useNativeDriver: USE_NATIVE_DRIVER,
+      }),
+      Animated.spring(popAnim, {
+        toValue: 1,
+        useNativeDriver: USE_NATIVE_DRIVER,
+        speed: 28,
+        bounciness: 8,
+      }),
+    ]).start();
+  }, [amount]);
+
+  const isPrimary = variant === "primary";
+
+  return (
+    <Animated.View
+      style={[
+        isPrimary ? styles.calloutPrimary : styles.calloutNeutral,
+        {
+          opacity: opacityAnim,
+          transform: [{ scale: popAnim }],
+        },
+      ]}
+    >
+      <Text style={styles.calloutLabel}>{label}</Text>
+      <Text
+        style={
+          isPrimary ? styles.calloutValuePrimary : styles.calloutValueNeutral
+        }
+      >
+        ₹{Number(amount).toLocaleString("en-IN")}
+      </Text>
+    </Animated.View>
+  );
+}
+
+// ─── Clean Animated Input Field ───────────────────────────────────
+function CleanField({
   label,
   value,
   onChangeText,
@@ -56,50 +189,61 @@ function AnimatedField({
   prefix = "₹",
   keyboardType = "numeric",
   hint,
+  isCompact,
 }) {
-  const focused = useRef(new Animated.Value(0)).current;
+  const [isFocused, setIsFocused] = useState(false);
+  const focusAnim = useRef(new Animated.Value(0)).current;
 
-  const onFocus = () =>
-    Animated.spring(focused, {
+  const handleFocus = () => {
+    setIsFocused(true);
+    Animated.timing(focusAnim, {
       toValue: 1,
+      duration: 180,
       useNativeDriver: false,
-      tension: 120,
-      friction: 8,
     }).start();
+  };
 
-  const onBlur = () =>
-    Animated.spring(focused, {
+  const handleBlur = () => {
+    setIsFocused(false);
+    Animated.timing(focusAnim, {
       toValue: 0,
+      duration: 180,
       useNativeDriver: false,
-      tension: 120,
-      friction: 8,
     }).start();
+  };
 
-  const borderColor = focused.interpolate({
+  const borderColor = focusAnim.interpolate({
     inputRange: [0, 1],
-    outputRange: [C.border, C.accent],
-  });
-  const bgColor = focused.interpolate({
-    inputRange: [0, 1],
-    outputRange: [C.card, "#1A1E2E"],
+    outputRange: [C.border, C.borderFocus],
   });
 
   return (
     <View style={styles.fieldWrap}>
-      <Text style={styles.fieldLabel}>{label}</Text>
+      <Text style={[styles.fieldLabel, isFocused && { color: C.primary }]}>
+        {label}
+      </Text>
       <Animated.View
-        style={[styles.inputWrap, { borderColor, backgroundColor: bgColor }]}
+        style={[
+          styles.inputWrap,
+          isCompact && { height: 46 },
+          { borderColor },
+          isFocused && styles.inputWrapFocused,
+        ]}
       >
-        <Text style={styles.prefix}>{prefix}</Text>
+        {prefix ? (
+          <Text style={[styles.prefix, isFocused && { color: C.primary }]}>
+            {prefix}
+          </Text>
+        ) : null}
         <TextInput
-          style={styles.input}
+          style={[styles.input, isCompact && { fontSize: 16 }]}
           value={value}
           onChangeText={onChangeText}
           placeholder={placeholder}
           placeholderTextColor={C.textMuted}
           keyboardType={keyboardType}
-          onFocus={onFocus}
-          onBlur={onBlur}
+          onFocus={handleFocus}
+          onBlur={handleBlur}
         />
       </Animated.View>
       {hint ? <Text style={styles.hint}>{hint}</Text> : null}
@@ -107,21 +251,22 @@ function AnimatedField({
   );
 }
 
-// ─── Percentage Field with animated bar ──────────────────────────
-function PercentField({ label, value, onChangeText, hint }) {
-  const pct = parseFloat(value) || 0;
+// ─── Percentage Field with Smooth Bar ─────────────────────────────
+function PercentField({ label, value, onChangeText, hint, isCompact }) {
+  const [isFocused, setIsFocused] = useState(false);
+  const pct = Math.max(0, parseFloat(value) || 0);
   const barAnim = useRef(new Animated.Value(0)).current;
 
-  React.useEffect(() => {
+  useEffect(() => {
     Animated.spring(barAnim, {
       toValue: Math.min(pct / 100, 1),
       useNativeDriver: false,
-      tension: 80,
-      friction: 10,
+      speed: 18,
+      bounciness: 5,
     }).start();
   }, [pct]);
 
-  const barColor = pct > 80 ? C.red : pct > 50 ? C.amber : C.green;
+  const barColor = pct > 60 ? C.danger : pct > 35 ? C.warning : C.primary;
   const barWidth = barAnim.interpolate({
     inputRange: [0, 1],
     outputRange: ["0%", "100%"],
@@ -130,77 +275,96 @@ function PercentField({ label, value, onChangeText, hint }) {
   return (
     <View style={styles.fieldWrap}>
       <View style={styles.rowBetween}>
-        <Text style={styles.fieldLabel}>{label}</Text>
+        <Text style={[styles.fieldLabel, isFocused && { color: C.primary }]}>
+          {label}
+        </Text>
         <Text style={[styles.pctBadge, { color: barColor }]}>{pct}%</Text>
       </View>
+
       <View style={styles.pctBarBg}>
         <Animated.View
-          style={[styles.pctBarFill, { width: barWidth, backgroundColor: barColor }]}
+          style={[
+            styles.pctBarFill,
+            { width: barWidth, backgroundColor: barColor },
+          ]}
         />
       </View>
+
       <View
         style={[
           styles.inputWrap,
-          { borderColor: C.border, backgroundColor: C.card, marginTop: 8 },
+          isCompact && { height: 46 },
+          { marginTop: 10 },
+          isFocused && styles.inputWrapFocused,
         ]}
       >
         <TextInput
-          style={styles.input}
+          style={[styles.input, isCompact && { fontSize: 16 }]}
           value={value}
           onChangeText={onChangeText}
           placeholder="0"
           placeholderTextColor={C.textMuted}
           keyboardType="numeric"
+          onFocus={() => setIsFocused(true)}
+          onBlur={() => setIsFocused(false)}
         />
-        <Text style={styles.prefix}>%</Text>
+        <Text style={styles.suffix}>%</Text>
       </View>
       {hint ? <Text style={styles.hint}>{hint}</Text> : null}
     </View>
   );
 }
 
-// ─── Step Card wrapper ────────────────────────────────────────────
-function StepCard({ children, title, subtitle, slideAnim }) {
+// ─── Step Card Container with Directional Slide ───────────────────
+function StepCard({
+  children,
+  title,
+  subtitle,
+  enterAnim,
+  direction = 1,
+  isCompact,
+}) {
+  const translateX = enterAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [direction * 18, 0],
+  });
+
   return (
     <Animated.View
       style={[
-        styles.stepCard,
+        styles.card,
+        isCompact && { padding: 18 },
         {
-          opacity: slideAnim,
-          transform: [
-            {
-              translateX: slideAnim.interpolate({
-                inputRange: [0, 1],
-                outputRange: [40, 0],
-              }),
-            },
-          ],
+          opacity: enterAnim,
+          transform: [{ translateX }],
         },
       ]}
     >
-      <Text style={styles.stepTitle}>{title}</Text>
+      <Text style={[styles.stepTitle, isCompact && { fontSize: 20 }]}>
+        {title}
+      </Text>
       {subtitle ? <Text style={styles.stepSub}>{subtitle}</Text> : null}
+      <View style={styles.divider} />
       {children}
     </Animated.View>
   );
 }
 
-// ─── Summary Row with animated bar ───────────────────────────────
-function SummaryRow({ label, amount, total, color, icon }) {
+// ─── Summary Row with Animated Bar ───────────────────────────────
+function SummaryRow({ label, amount, total, color }) {
   const pct = total > 0 ? (amount / total) * 100 : 0;
   const barAnim = useRef(new Animated.Value(0)).current;
 
-  React.useEffect(() => {
-    Animated.spring(barAnim, {
-      toValue: Math.min(pct / 100, 1),
+  useEffect(() => {
+    Animated.timing(barAnim, {
+      toValue: Math.min(pct, 100),
+      duration: 500,
       useNativeDriver: false,
-      tension: 80,
-      friction: 12,
     }).start();
   }, [pct]);
 
-  const barWidth = barAnim.interpolate({
-    inputRange: [0, 1],
+  const animatedWidth = barAnim.interpolate({
+    inputRange: [0, 100],
     outputRange: ["0%", "100%"],
   });
 
@@ -208,92 +372,51 @@ function SummaryRow({ label, amount, total, color, icon }) {
     <View style={styles.summaryRow}>
       <View style={styles.rowBetween}>
         <View style={styles.rowCenter}>
-          <Text style={styles.rowIcon}>{icon}</Text>
+          <View style={[styles.dot, { backgroundColor: color }]} />
           <Text style={styles.summaryLabel}>{label}</Text>
         </View>
         <View style={styles.rowCenter}>
-          <Text style={[styles.summaryAmount, { color }]}>
+          <Text style={styles.summaryAmount}>
             ₹{Number(amount).toLocaleString("en-IN")}
           </Text>
-          <Text style={styles.summaryPct}> · {pct.toFixed(0)}%</Text>
+          <Text style={styles.summaryPct}>{pct.toFixed(0)}%</Text>
         </View>
       </View>
       <View style={styles.summaryBarBg}>
         <Animated.View
-          style={[styles.summaryBarFill, { width: barWidth, backgroundColor: color }]}
+          style={[
+            styles.summaryBarFill,
+            {
+              width: animatedWidth,
+              backgroundColor: color,
+            },
+          ]}
         />
       </View>
-    </View>
-  );
-}
-
-// ─── Plan Name Modal ──────────────────────────────────────────────
-function PlanNameInput({ value, onChange }) {
-  const focused = useRef(new Animated.Value(0)).current;
-
-  const borderColor = focused.interpolate({
-    inputRange: [0, 1],
-    outputRange: [C.border, C.accent],
-  });
-
-  return (
-    <View style={styles.fieldWrap}>
-      <Text style={styles.fieldLabel}>Plan Name</Text>
-      <Animated.View
-        style={[
-          styles.inputWrap,
-          { borderColor, backgroundColor: C.card },
-        ]}
-      >
-        <TextInput
-          style={[styles.input, { fontSize: 15 }]}
-          value={value}
-          onChangeText={onChange}
-          placeholder="e.g. July 2026 Budget"
-          placeholderTextColor={C.textMuted}
-          keyboardType="default"
-          onFocus={() =>
-            Animated.spring(focused, { toValue: 1, useNativeDriver: false }).start()
-          }
-          onBlur={() =>
-            Animated.spring(focused, { toValue: 0, useNativeDriver: false }).start()
-          }
-        />
-      </Animated.View>
     </View>
   );
 }
 
 // ─── Main BudgetMaker Component ───────────────────────────────────
 export default function BudgetMaker({ onSaved }) {
+  const { width } = useWindowDimensions();
+  const isCompact = width < 380;
+  const isWide = width >= 768;
+
   const [step, setStep] = useState(0);
-  const slideAnim = useRef(new Animated.Value(1)).current;
-  const progressAnim = useRef(new Animated.Value(0)).current;
+  const [direction, setDirection] = useState(1);
+  const enterAnim = useRef(new Animated.Value(1)).current;
+  const progressAnim = useRef(new Animated.Value(1 / STEPS.length)).current;
+  const scrollRef = useRef(null);
 
   // Save state
   const [saving, setSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [saveError, setSaveError] = useState(null);
-  const [planName, setPlanName] = useState("My Budget Plan");
+  const [planName, setPlanName] = useState("Monthly Budget Plan");
 
   // Form state
-  const [form, setForm] = useState({
-    salary: "",
-    otherIncome: "",
-    rent: "",
-    utilities: "",
-    emi: "",
-    fuelTransport: "",
-    vehicleEmi: "",
-    groceries: "",
-    diningOut: "",
-    healthInsurance: "",
-    medicalExpenses: "",
-    savingsPct: "20",
-    investmentPct: "10",
-    entertainmentBudget: "",
-    miscBudget: "",
-  });
+  const [form, setForm] = useState(INITIAL_FORM);
 
   const set = useCallback(
     (key) => (val) => setForm((f) => ({ ...f, [key]: val })),
@@ -330,53 +453,68 @@ export default function BudgetMaker({ onSaved }) {
   const totalExpenses = Object.values(expenses).reduce((a, b) => a + b, 0);
   const remaining = totalIncome - totalExpenses;
   const remainingPct =
-    totalIncome > 0 ? ((remaining / totalIncome) * 100).toFixed(1) : 0;
+    totalIncome > 0 ? ((remaining / totalIncome) * 100).toFixed(1) : "0.0";
 
-  // ── Step animation ──────────────────────────────────────────────
-  const animateTo = (next) => {
-    Animated.parallel([
-      Animated.timing(slideAnim, {
-        toValue: 0,
-        duration: 180,
-        useNativeDriver: false,
-      }),
-      Animated.timing(progressAnim, {
-        toValue: next / (STEPS.length - 1),
-        duration: 350,
-        useNativeDriver: false,
-      }),
-    ]).start(() => {
-      setStep(next);
-      slideAnim.setValue(0);
-      Animated.spring(slideAnim, {
+  // ── Step transition ─────────────────────────────────────────────
+  const animateTo = (nextStep) => {
+    const dir = nextStep >= step ? 1 : -1;
+    setDirection(dir);
+
+    Animated.timing(progressAnim, {
+      toValue: (nextStep + 1) / STEPS.length,
+      duration: 280,
+      useNativeDriver: false,
+    }).start();
+
+    Animated.timing(enterAnim, {
+      toValue: 0,
+      duration: 130,
+      useNativeDriver: USE_NATIVE_DRIVER,
+    }).start(() => {
+      setStep(nextStep);
+      if (scrollRef.current?.scrollTo) {
+        scrollRef.current.scrollTo({ y: 0, animated: false });
+      }
+      enterAnim.setValue(0);
+      Animated.spring(enterAnim, {
         toValue: 1,
-        tension: 100,
-        friction: 12,
-        useNativeDriver: false,
+        useNativeDriver: USE_NATIVE_DRIVER,
+        speed: 26,
+        bounciness: 4,
       }).start();
     });
   };
 
+  const hasValidSalary = (parseFloat(form.salary) || 0) > 0;
+
   const next = () => {
-    if (step === 0 && !form.salary) {
-      Alert.alert("Required", "Please enter your monthly salary to continue.");
+    if (step === 0 && !hasValidSalary) {
+      showAlert(
+        "Salary Required",
+        "Please enter a valid monthly salary to continue."
+      );
       return;
     }
     if (step < STEPS.length - 1) animateTo(step + 1);
   };
+
   const prev = () => {
     if (step > 0) animateTo(step - 1);
   };
 
-  const progressWidth = progressAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: ["0%", "100%"],
-  });
+  const handlePillPress = (targetId) => {
+    if (targetId > 0 && !hasValidSalary) {
+      showAlert("Salary Required", "Please enter your monthly salary first.");
+      return;
+    }
+    if (targetId !== step) animateTo(targetId);
+  };
 
   // ── Save handler ────────────────────────────────────────────────
   const handleSave = async () => {
+    if (saving) return;
     if (totalIncome <= 0) {
-      Alert.alert("Error", "Please enter your income before saving.");
+      showAlert("Invalid Income", "Please enter your income before saving.");
       return;
     }
     setSaving(true);
@@ -384,7 +522,7 @@ export default function BudgetMaker({ onSaved }) {
     setSaveSuccess(false);
     try {
       await saveBudgetPlan({
-        name: planName,
+        name: planName.trim() || "Monthly Budget Plan",
         month: new Date().getMonth() + 1,
         year: new Date().getFullYear(),
         salary: form.salary,
@@ -404,14 +542,12 @@ export default function BudgetMaker({ onSaved }) {
         miscBudget: form.miscBudget,
       });
       setSaveSuccess(true);
-     Alert.alert(
-  "Saved!",
-  "Your budget plan has been saved successfully.",
-  [{ text: "View Tracker", onPress: () => onSaved && onSaved() }]
-);
+      showAlert("Plan Saved", "Your budget plan has been saved successfully.", [
+        { text: "View Tracker", onPress: () => onSaved && onSaved() },
+      ]);
     } catch (err) {
-      setSaveError(err.message || "Failed to save. Please try again.");
-      Alert.alert("Error", err.message || "Failed to save budget plan.");
+      setSaveError(err.message || "Unable to save plan. Please try again.");
+      showAlert("Save Failed", err.message || "Unable to save budget plan.");
     } finally {
       setSaving(false);
     }
@@ -419,30 +555,14 @@ export default function BudgetMaker({ onSaved }) {
 
   // ── Reset handler ───────────────────────────────────────────────
   const handleReset = () => {
-    Alert.alert("Reset", "Clear all fields and start over?", [
+    showAlert("Reset Budget", "Clear all entered values and start over?", [
       { text: "Cancel", style: "cancel" },
       {
         text: "Reset",
         style: "destructive",
         onPress: () => {
-          setForm({
-            salary: "",
-            otherIncome: "",
-            rent: "",
-            utilities: "",
-            emi: "",
-            fuelTransport: "",
-            vehicleEmi: "",
-            groceries: "",
-            diningOut: "",
-            healthInsurance: "",
-            medicalExpenses: "",
-            savingsPct: "20",
-            investmentPct: "10",
-            entertainmentBudget: "",
-            miscBudget: "",
-          });
-          setPlanName("My Budget Plan");
+          setForm(INITIAL_FORM);
+          setPlanName("Monthly Budget Plan");
           setSaveSuccess(false);
           setSaveError(null);
           animateTo(0);
@@ -451,793 +571,984 @@ export default function BudgetMaker({ onSaved }) {
     ]);
   };
 
-  // ── Step renderer ───────────────────────────────────────────────
+  // ── Step Content ────────────────────────────────────────────────
   const renderStep = () => {
     switch (step) {
-      // ── Step 0: Income ─────────────────────────────────────────
       case 0:
         return (
           <StepCard
-            title="What's your income?"
-            subtitle="We'll use this as the foundation of your budget."
-            slideAnim={slideAnim}
+            title="Monthly Income"
+            subtitle="Start with your net take-home pay to establish your baseline."
+            enterAnim={enterAnim}
+            direction={direction}
+            isCompact={isCompact}
           >
-            <AnimatedField
-              label="Monthly salary (take-home)"
+            <CleanField
+              label="Monthly Salary (Take-Home)"
               value={form.salary}
               onChangeText={set("salary")}
               placeholder="50,000"
-              hint="Enter your net salary after tax deductions"
+              hint="Net amount credited after tax and PF deductions"
+              isCompact={isCompact}
             />
-            <AnimatedField
-              label="Other monthly income"
+            <CleanField
+              label="Additional Monthly Income"
               value={form.otherIncome}
               onChangeText={set("otherIncome")}
               placeholder="0"
-              hint="Freelance, rent, dividends, side business, etc."
+              hint="Freelance work, rental income, dividends, or side projects"
+              isCompact={isCompact}
             />
             {totalIncome > 0 && (
-              <View style={styles.incomeBadge}>
-                <Text style={styles.incomeBadgeLabel}>
-                  Total monthly income
-                </Text>
-                <Text style={styles.incomeBadgeAmount}>
-                  ₹{totalIncome.toLocaleString("en-IN")}
-                </Text>
-              </View>
+              <AnimatedCallout
+                label="Total Monthly Income"
+                amount={totalIncome}
+                variant="primary"
+              />
             )}
           </StepCard>
         );
 
-      // ── Step 1: Housing ────────────────────────────────────────
       case 1:
         return (
           <StepCard
-            title="Housing costs"
-            subtitle="Your biggest fixed expense — let's pin it down."
-            slideAnim={slideAnim}
+            title="Housing & Fixed Bills"
+            subtitle="Your core monthly shelter and utility commitments."
+            enterAnim={enterAnim}
+            direction={direction}
+            isCompact={isCompact}
           >
-            <AnimatedField
-              label="Monthly rent / home loan EMI"
+            <CleanField
+              label="Rent or Home Loan EMI"
               value={form.rent}
               onChangeText={set("rent")}
               placeholder="15,000"
+              isCompact={isCompact}
             />
-            <AnimatedField
-              label="Utilities (electricity, water, internet)"
+            <CleanField
+              label="Utilities (Electricity, Water, Broadband)"
               value={form.utilities}
               onChangeText={set("utilities")}
               placeholder="3,000"
+              isCompact={isCompact}
             />
-            <AnimatedField
-              label="Other home EMIs / maintenance"
+            <CleanField
+              label="Society Maintenance / Other Home EMIs"
               value={form.emi}
               onChangeText={set("emi")}
               placeholder="0"
+              isCompact={isCompact}
             />
             {expenses.Housing > 0 && (
-              <View style={styles.categoryTotal}>
-                <Text style={styles.categoryTotalLabel}>Housing total</Text>
-                <Text style={[styles.categoryTotalAmt, { color: C.accent }]}>
-                  ₹{expenses.Housing.toLocaleString("en-IN")}
-                </Text>
-              </View>
+              <AnimatedCallout
+                label="Housing Subtotal"
+                amount={expenses.Housing}
+                variant="neutral"
+              />
             )}
           </StepCard>
         );
 
-      // ── Step 2: Transport ──────────────────────────────────────
       case 2:
         return (
           <StepCard
-            title="Transport"
-            subtitle="Daily commute and vehicle costs."
-            slideAnim={slideAnim}
+            title="Transport & Commute"
+            subtitle="Daily travel, fuel, and vehicle ownership expenses."
+            enterAnim={enterAnim}
+            direction={direction}
+            isCompact={isCompact}
           >
-            <AnimatedField
-              label="Fuel / public transport / cab"
+            <CleanField
+              label="Fuel, Metro, Cab & Public Transit"
               value={form.fuelTransport}
               onChangeText={set("fuelTransport")}
               placeholder="3,000"
+              isCompact={isCompact}
             />
-            <AnimatedField
-              label="Vehicle loan EMI / insurance"
+            <CleanField
+              label="Vehicle Loan EMI & Insurance"
               value={form.vehicleEmi}
               onChangeText={set("vehicleEmi")}
               placeholder="0"
+              isCompact={isCompact}
             />
             {expenses.Transport > 0 && (
-              <View style={styles.categoryTotal}>
-                <Text style={styles.categoryTotalLabel}>Transport total</Text>
-                <Text style={[styles.categoryTotalAmt, { color: "#3498DB" }]}>
-                  ₹{expenses.Transport.toLocaleString("en-IN")}
-                </Text>
-              </View>
+              <AnimatedCallout
+                label="Transport Subtotal"
+                amount={expenses.Transport}
+                variant="neutral"
+              />
             )}
           </StepCard>
         );
 
-      // ── Step 3: Food ───────────────────────────────────────────
       case 3:
         return (
           <StepCard
-            title="Food & dining"
-            subtitle="Home cooking and eating out budgets."
-            slideAnim={slideAnim}
+            title="Food & Dining"
+            subtitle="Groceries, household staples, and eating out."
+            enterAnim={enterAnim}
+            direction={direction}
+            isCompact={isCompact}
           >
-            <AnimatedField
-              label="Groceries & home cooking"
+            <CleanField
+              label="Groceries & Home Essentials"
               value={form.groceries}
               onChangeText={set("groceries")}
               placeholder="6,000"
+              isCompact={isCompact}
             />
-            <AnimatedField
-              label="Dining out & food delivery"
+            <CleanField
+              label="Dining Out, Cafes & Delivery"
               value={form.diningOut}
               onChangeText={set("diningOut")}
               placeholder="2,000"
+              isCompact={isCompact}
             />
             {expenses.Food > 0 && (
-              <View style={styles.categoryTotal}>
-                <Text style={styles.categoryTotalLabel}>Food total</Text>
-                <Text style={[styles.categoryTotalAmt, { color: "#E67E22" }]}>
-                  ₹{expenses.Food.toLocaleString("en-IN")}
-                </Text>
-              </View>
+              <AnimatedCallout
+                label="Food Subtotal"
+                amount={expenses.Food}
+                variant="neutral"
+              />
             )}
           </StepCard>
         );
 
-      // ── Step 4: Health ─────────────────────────────────────────
       case 4:
         return (
           <StepCard
-            title="Health"
-            subtitle="Insurance and medical expenses."
-            slideAnim={slideAnim}
+            title="Health & Wellness"
+            subtitle="Preventive coverage and recurring medical costs."
+            enterAnim={enterAnim}
+            direction={direction}
+            isCompact={isCompact}
           >
-            <AnimatedField
-              label="Health insurance premium"
+            <CleanField
+              label="Health Insurance (Monthly Equivalent)"
               value={form.healthInsurance}
               onChangeText={set("healthInsurance")}
               placeholder="1,500"
+              isCompact={isCompact}
             />
-            <AnimatedField
-              label="Monthly medical / pharmacy"
+            <CleanField
+              label="Pharmacy, Doctor Visits & Fitness"
               value={form.medicalExpenses}
               onChangeText={set("medicalExpenses")}
               placeholder="500"
+              isCompact={isCompact}
             />
             {expenses.Health > 0 && (
-              <View style={styles.categoryTotal}>
-                <Text style={styles.categoryTotalLabel}>Health total</Text>
-                <Text style={[styles.categoryTotalAmt, { color: C.red }]}>
-                  ₹{expenses.Health.toLocaleString("en-IN")}
-                </Text>
-              </View>
+              <AnimatedCallout
+                label="Health Subtotal"
+                amount={expenses.Health}
+                variant="neutral"
+              />
             )}
           </StepCard>
         );
 
-      // ── Step 5: Savings ────────────────────────────────────────
       case 5:
         return (
           <StepCard
-            title="Savings & investments"
-            subtitle="Pay yourself first — set your target percentages."
-            slideAnim={slideAnim}
+            title="Savings & Lifestyle"
+            subtitle="Allocate percentages for future goals and discretionary spending."
+            enterAnim={enterAnim}
+            direction={direction}
+            isCompact={isCompact}
           >
             <PercentField
-              label="Emergency fund / savings"
+              label="Emergency Fund & Liquid Savings"
               value={form.savingsPct}
               onChangeText={set("savingsPct")}
-              hint={`₹${expenses.Savings.toLocaleString("en-IN")} / month at current income`}
+              hint={`Allocates ₹${expenses.Savings.toLocaleString("en-IN")} per month`}
+              isCompact={isCompact}
             />
             <PercentField
-              label="Investments (MF, SIP, stocks)"
+              label="Long-Term Investments (SIP, Mutual Funds, Stocks)"
               value={form.investmentPct}
               onChangeText={set("investmentPct")}
-              hint={`₹${expenses.Investments.toLocaleString("en-IN")} / month at current income`}
+              hint={`Allocates ₹${expenses.Investments.toLocaleString("en-IN")} per month`}
+              isCompact={isCompact}
             />
-            <AnimatedField
-              label="Entertainment budget"
+            <CleanField
+              label="Entertainment & Subscriptions"
               value={form.entertainmentBudget}
               onChangeText={set("entertainmentBudget")}
               placeholder="2,000"
-              hint="OTT, movies, hobbies, eating out with friends"
+              hint="Streaming, movies, books, weekend outings"
+              isCompact={isCompact}
             />
-            <AnimatedField
-              label="Miscellaneous / personal care"
+            <CleanField
+              label="Personal Care & Miscellaneous"
               value={form.miscBudget}
               onChangeText={set("miscBudget")}
               placeholder="1,500"
-              hint="Clothing, salon, gifts, subscriptions, etc."
+              hint="Clothing, grooming, gifts, and uncategorized items"
+              isCompact={isCompact}
             />
           </StepCard>
         );
 
-      // ── Step 6: Summary ────────────────────────────────────────
-      case 6:
+      case 6: {
+        const activeCategories = [
+          { label: "Housing", amount: expenses.Housing, color: "#0F766E" },
+          { label: "Savings", amount: expenses.Savings, color: "#15803D" },
+          {
+            label: "Investments",
+            amount: expenses.Investments,
+            color: "#0369A1",
+          },
+          { label: "Food", amount: expenses.Food, color: "#D97706" },
+          { label: "Transport", amount: expenses.Transport, color: "#4F46E5" },
+          { label: "Health", amount: expenses.Health, color: "#BE123C" },
+          {
+            label: "Entertainment",
+            amount: expenses.Entertainment,
+            color: "#7C3AED",
+          },
+          { label: "Miscellaneous", amount: expenses.Misc, color: "#64748B" },
+        ].filter((r) => r.amount > 0);
+
         return (
           <Animated.View
             style={{
-              opacity: slideAnim,
+              opacity: enterAnim,
               transform: [
                 {
-                  translateX: slideAnim.interpolate({
+                  translateX: enterAnim.interpolate({
                     inputRange: [0, 1],
-                    outputRange: [40, 0],
+                    outputRange: [direction * 18, 0],
                   }),
                 },
               ],
             }}
           >
-            <Text style={styles.stepTitle}>Your budget plan</Text>
-            <Text style={styles.stepSub}>
-              Here's where every rupee goes each month.
-            </Text>
-
-            {/* Plan name input */}
-            <PlanNameInput value={planName} onChange={setPlanName} />
-
-            {/* Income card */}
-            <View style={styles.incomeCard}>
-              <View>
-                <Text style={styles.incomeCardLabel}>Monthly income</Text>
-                <Text style={styles.incomeCardSub}>
-                  Salary + other sources
-                </Text>
-              </View>
-              <Text style={styles.incomeCardAmount}>
-                ₹{totalIncome.toLocaleString("en-IN")}
+            <View style={[styles.card, isCompact && { padding: 18 }]}>
+              <Text style={styles.stepTitle}>Budget Review</Text>
+              <Text style={styles.stepSub}>
+                Verify your monthly allocation before saving.
               </Text>
-            </View>
+              <View style={styles.divider} />
 
-            {/* Category breakdown */}
-            <View style={styles.summaryBlock}>
-              {[
-                { label: "Housing",       amount: expenses.Housing,       color: C.accent,   icon: "🏠" },
-                { label: "Transport",     amount: expenses.Transport,     color: "#3498DB",  icon: "🚗" },
-                { label: "Food",          amount: expenses.Food,          color: "#E67E22",  icon: "🍽️" },
-                { label: "Health",        amount: expenses.Health,        color: C.red,      icon: "❤️" },
-                { label: "Savings",       amount: expenses.Savings,       color: C.green,    icon: "🏦" },
-                { label: "Investments",   amount: expenses.Investments,   color: "#9B59B6",  icon: "📈" },
-                { label: "Entertainment", amount: expenses.Entertainment, color: "#F1C40F",  icon: "🎬" },
-                { label: "Misc",          amount: expenses.Misc,          color: C.textSub,  icon: "🔖" },
-              ]
-                .filter((r) => r.amount > 0)
-                .map((r) => (
-                  <SummaryRow key={r.label} {...r} total={totalIncome} />
-                ))}
-            </View>
+              <CleanField
+                label="Plan Title"
+                value={planName}
+                onChangeText={setPlanName}
+                placeholder="e.g., November 2026 Budget"
+                prefix=""
+                keyboardType="default"
+                isCompact={isCompact}
+              />
 
-            {/* Total expenses row */}
-            <View style={styles.totalExpRow}>
-              <Text style={styles.totalExpLabel}>Total allocated</Text>
-              <Text style={styles.totalExpAmt}>
-                ₹{totalExpenses.toLocaleString("en-IN")}
-              </Text>
-            </View>
+              <View
+                style={[
+                  styles.metricsGrid,
+                  isCompact && { flexDirection: "column" },
+                ]}
+              >
+                <View style={styles.metricBox}>
+                  <Text style={styles.metricLabel}>Monthly Income</Text>
+                  <Text style={styles.metricValue}>
+                    ₹{totalIncome.toLocaleString("en-IN")}
+                  </Text>
+                </View>
 
-            {/* Remaining / over budget card */}
-            <View
-              style={[
-                styles.remainCard,
-                {
-                  borderColor: remaining >= 0 ? C.green : C.red,
-                  backgroundColor: remaining >= 0 ? C.greenSoft : C.redSoft,
-                },
-              ]}
-            >
-              <View>
-                <Text style={styles.remainLabel}>
-                  {remaining >= 0 ? "Unallocated" : "Over budget"}
-                </Text>
-                <Text style={styles.remainHint}>
-                  {remaining >= 0
-                    ? "You can allocate this further"
-                    : "Reduce some expenses"}
-                </Text>
+                <View style={styles.metricBox}>
+                  <Text style={styles.metricLabel}>Total Allocated</Text>
+                  <Text style={styles.metricValue}>
+                    ₹{totalExpenses.toLocaleString("en-IN")}
+                  </Text>
+                </View>
               </View>
-              <View style={{ alignItems: "flex-end" }}>
-                <Text
-                  style={[
-                    styles.remainAmount,
-                    { color: remaining >= 0 ? C.green : C.red },
-                  ]}
-                >
-                  {remaining < 0 ? "-" : "+"}₹
-                  {Math.abs(remaining).toLocaleString("en-IN")}
-                </Text>
-                <Text
-                  style={[
-                    styles.remainPct,
-                    { color: remaining >= 0 ? C.green : C.red },
-                  ]}
-                >
-                  {remainingPct}% of income
-                </Text>
+
+              <View
+                style={[
+                  styles.statusBanner,
+                  {
+                    backgroundColor: remaining >= 0 ? C.successBg : C.dangerBg,
+                    borderColor:
+                      remaining >= 0 ? C.successBorder : C.dangerBorder,
+                  },
+                ]}
+              >
+                <View style={{ flex: 1 }}>
+                  <Text
+                    style={[
+                      styles.statusTitle,
+                      { color: remaining >= 0 ? C.success : C.danger },
+                    ]}
+                  >
+                    {remaining >= 0
+                      ? "Unallocated Buffer"
+                      : "Over Monthly Income"}
+                  </Text>
+                  <Text style={styles.statusHint}>
+                    {remaining >= 0
+                      ? "Available for extra savings or unexpected costs"
+                      : "Expenses exceed income — consider trimming a category"}
+                  </Text>
+                </View>
+                <View style={{ alignItems: "flex-end", marginLeft: 12 }}>
+                  <Text
+                    style={[
+                      styles.statusAmount,
+                      { color: remaining >= 0 ? C.success : C.danger },
+                    ]}
+                  >
+                    {remaining < 0 ? "-" : ""}₹
+                    {Math.abs(remaining).toLocaleString("en-IN")}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.statusPct,
+                      { color: remaining >= 0 ? C.success : C.danger },
+                    ]}
+                  >
+                    {remainingPct}%
+                  </Text>
+                </View>
               </View>
             </View>
 
-            {/* Error message */}
+            {activeCategories.length > 0 && (
+              <View style={[styles.card, isCompact && { padding: 18 }]}>
+                <Text style={styles.sectionHeader}>Category Breakdown</Text>
+                <View style={styles.breakdownList}>
+                  {activeCategories.map((item) => (
+                    <SummaryRow
+                      key={item.label}
+                      label={item.label}
+                      amount={item.amount}
+                      total={totalIncome}
+                      color={item.color}
+                    />
+                  ))}
+                </View>
+              </View>
+            )}
+
             {saveError ? (
               <View style={styles.errorBox}>
-                <Text style={styles.errorText}>⚠ {saveError}</Text>
+                <Text style={styles.errorText}>{saveError}</Text>
               </View>
             ) : null}
 
-            {/* Save button */}
-            <TouchableOpacity
-              style={[
-                styles.saveBtn,
-                saving && styles.saveBtnDisabled,
-                saveSuccess && styles.saveBtnSuccess,
-              ]}
-              onPress={handleSave}
-              disabled={saving}
-              activeOpacity={0.85}
-            >
-              {saving ? (
-                <View style={styles.saveBtnRow}>
-                  <ActivityIndicator color="#fff" size="small" />
-                  <Text style={[styles.saveBtnText, { marginLeft: 10 }]}>
-                    Saving...
-                  </Text>
-                </View>
-              ) : (
-                <Text style={styles.saveBtnText}>
-                  {saveSuccess ? "✓ Budget Saved!" : "Save Budget Plan"}
-                </Text>
-              )}
-            </TouchableOpacity>
-
-            {/* Reset button */}
-            <TouchableOpacity
-              style={styles.resetBtn}
-              onPress={handleReset}
-              activeOpacity={0.7}
-            >
-              <Text style={styles.resetBtnText}>Start Over</Text>
-            </TouchableOpacity>
+            <PressScaleButton onPress={handleReset} style={styles.resetOutlineWrap}>
+              <View style={styles.resetOutlineBtn}>
+                <Text style={styles.resetOutlineText}>Reset All Fields</Text>
+              </View>
+            </PressScaleButton>
           </Animated.View>
         );
+      }
 
       default:
         return null;
     }
   };
 
-  // ── Render ──────────────────────────────────────────────────────
+  const isLastStep = step === STEPS.length - 1;
+  const animatedProgressWidth = progressAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: ["0%", "100%"],
+  });
+
   return (
-    <View style={styles.root}>
-      <StatusBar barStyle="light-content" backgroundColor={C.bg} />
+    <SafeAreaView style={styles.safeArea}>
+      <StatusBar barStyle="dark-content" backgroundColor={C.surface} />
 
-      {/* Header */}
-      <View style={styles.header}>
-        <View>
-          <Text style={styles.headerTitle}>Budget Maker</Text>
-          <Text style={styles.headerSub}>
-            {STEPS[step].icon} {STEPS[step].label}
-          </Text>
+      {/* Top Navigation & Stepper Header */}
+      <View style={styles.topBar}>
+        <View style={[styles.container, isWide && styles.containerWide]}>
+          <View style={styles.headerRow}>
+            <View>
+              <Text style={styles.headerTitle}>Budget Planner</Text>
+              <Text style={styles.headerMeta}>
+                Step {step + 1} of {STEPS.length} · {STEPS[step].label}
+              </Text>
+            </View>
+
+            {step > 0 && (
+              <PressScaleButton onPress={handleReset} pressScale={0.94}>
+                <View style={styles.headerResetBtn}>
+                  <Text style={styles.headerResetText}>Reset</Text>
+                </View>
+              </PressScaleButton>
+            )}
+          </View>
+
+          {/* Smooth Animated Progress Bar */}
+          <View style={styles.progressTrack}>
+            <Animated.View
+              style={[styles.progressFill, { width: animatedProgressWidth }]}
+            />
+          </View>
+
+          {/* Horizontal Step Tabs */}
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.tabRow}
+          >
+            {STEPS.map((s) => {
+              const isActive = step === s.id;
+              const isDone = s.id < step;
+              return (
+                <TouchableOpacity
+                  key={s.id}
+                  onPress={() => handlePillPress(s.id)}
+                  activeOpacity={0.75}
+                  style={[
+                    styles.tab,
+                    isActive && styles.tabActive,
+                    isDone && styles.tabDone,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.tabText,
+                      isActive && styles.tabTextActive,
+                      isDone && styles.tabTextDone,
+                    ]}
+                  >
+                    {isDone ? `✓ ${s.label}` : `${s.id + 1}. ${s.label}`}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
         </View>
-        {step > 0 && (
-          <TouchableOpacity onPress={handleReset} style={styles.resetIcon}>
-            <Text style={styles.resetIconText}>↺</Text>
-          </TouchableOpacity>
-        )}
       </View>
 
-      {/* Progress bar */}
-      <View style={styles.progressBg}>
-        <Animated.View style={[styles.progressFill, { width: progressWidth }]} />
-      </View>
-
-      {/* Step counter */}
-      <View style={styles.stepCounter}>
-        <Text style={styles.stepCountText}>
-          Step {step + 1} of {STEPS.length}
-        </Text>
-      </View>
-
-      {/* Step pills */}
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.pillRow}
+      {/* Main Scrollable Content + Sticky Footer */}
+      <KeyboardAvoidingView
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        style={styles.flex1}
       >
-        {STEPS.map((s) => (
-          <TouchableOpacity
-            key={s.id}
-            onPress={() => animateTo(s.id)}
+        <ScrollView
+          ref={scrollRef}
+          style={styles.flex1}
+          contentContainerStyle={[
+            styles.scrollContent,
+            isWide && styles.scrollContentWide,
+          ]}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+        >
+          <View style={[styles.container, isWide && styles.containerWide]}>
+            {renderStep()}
+          </View>
+        </ScrollView>
+
+        {/* Bottom Action Bar */}
+        <View style={styles.footerBar}>
+          <View
             style={[
-              styles.pill,
-              step === s.id && styles.pillActive,
-              s.id < step && styles.pillDone,
+              styles.container,
+              isWide && styles.containerWide,
+              styles.footerInner,
             ]}
           >
-            <Text
-              style={[
-                styles.pillText,
-                step === s.id && styles.pillTextActive,
-                s.id < step && styles.pillTextDone,
-              ]}
-            >
-              {s.id < step ? "✓" : s.icon} {s.label}
-            </Text>
-          </TouchableOpacity>
-        ))}
-      </ScrollView>
+            {step > 0 && (
+              <PressScaleButton
+                testID="btn-back"
+                onPress={prev}
+                style={styles.flex1}
+              >
+                <View style={styles.btnSecondary}>
+                  <Text style={styles.btnSecondaryText}>Back</Text>
+                </View>
+              </PressScaleButton>
+            )}
 
-      {/* Form content */}
-            {/* Form content */}
-      <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
-        style={{ flex: 1 }}
-      ></KeyboardAvoidingView>
-        <ScrollView
-          contentContainerStyle={styles.scrollContent}
-          showsVerticalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
-        >
-          {renderStep()}
-        </ScrollView>
-
-        {/* Fixed footer — always visible above the keyboard */}
-        <View style={styles.footer}>
-          {step > 0 && (
-            <TouchableOpacity
-              style={styles.navBack}
-              onPress={prev}
-              activeOpacity={0.8}
-            >
-              <Text style={styles.navBackText}>← Back</Text>
-            </TouchableOpacity>
-          )}
-          {step < STEPS.length - 1 && (
-            <TouchableOpacity
-              style={[styles.navNext, step === 0 && { flex: 1 }]}
-              onPress={next}
-              activeOpacity={0.85}
-            >
-              <Text style={styles.navNextText}>
-                {step === STEPS.length - 2 ? "See Summary →" : "Next →"}
-              </Text>
-            </TouchableOpacity>
-          )}
-        </View>
-            {/* Form content */}
-      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
-        <ScrollView
-          contentContainerStyle={styles.scrollContent}
-          showsVerticalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
-        >
-          {renderStep()}
-        </ScrollView>
-
-        {/* Fixed footer — always visible above the keyboard */}
-        <View style={styles.footer}>
-          {step > 0 && (
-            <TouchableOpacity
-              style={styles.navBack}
-              onPress={prev}
-              activeOpacity={0.8}
-            >
-              <Text style={styles.navBackText}>← Back</Text>
-            </TouchableOpacity>
-          )}
-          {step < STEPS.length - 1 && (
-            <TouchableOpacity
-              style={[styles.navNext, step === 0 && { flex: 1 }]}
-              onPress={next}
-              activeOpacity={0.85}
-            >
-              <Text style={styles.navNextText}>
-                {step === STEPS.length - 2 ? "See Summary →" : "Next →"}
-              </Text>
-            </TouchableOpacity>
-          )}
+            {!isLastStep ? (
+              <PressScaleButton
+                testID="btn-next"
+                onPress={next}
+                style={{ flex: step === 0 ? 1 : 2 }}
+              >
+                <View style={styles.btnPrimary}>
+                  <Text style={styles.btnPrimaryText}>
+                    {step === STEPS.length - 2 ? "Review Plan" : "Continue"}
+                  </Text>
+                </View>
+              </PressScaleButton>
+            ) : (
+              <PressScaleButton
+                testID="btn-save"
+                onPress={handleSave}
+                disabled={saving}
+                style={{ flex: 2 }}
+              >
+                <View
+                  style={[
+                    styles.btnPrimary,
+                    saving && { opacity: 0.65 },
+                    saveSuccess && { backgroundColor: C.success },
+                  ]}
+                >
+                  {saving ? (
+                    <View style={styles.rowCenter}>
+                      <ActivityIndicator color="#FFFFFF" size="small" />
+                      <Text style={[styles.btnPrimaryText, { marginLeft: 8 }]}>
+                        Saving...
+                      </Text>
+                    </View>
+                  ) : (
+                    <Text style={styles.btnPrimaryText}>
+                      {saveSuccess ? "Saved Successfully" : "Save Budget Plan"}
+                    </Text>
+                  )}
+                </View>
+              </PressScaleButton>
+            )}
+          </View>
         </View>
       </KeyboardAvoidingView>
-    </View>
+    </SafeAreaView>
   );
 }
 
-// ─── Styles ───────────────────────────────────────────────────────
+// ─── Responsive Styles ────────────────────────────────────────────
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: C.bg },
+  safeArea: {
+    flex: 1,
+    backgroundColor: C.bg,
+  },
+  flex1: {
+    flex: 1,
+  },
+  pressableFill: {
+    width: "100%",
+  },
+  container: {
+    width: "100%",
+    alignSelf: "center",
+  },
+  containerWide: {
+    maxWidth: 680,
+  },
 
-  // Header
-  header: {
-    paddingTop: Platform.OS === "android" ? 48 : 56,
-    paddingHorizontal: 20,
-    paddingBottom: 12,
+  // Top Header
+  topBar: {
+    backgroundColor: C.surface,
+    borderBottomWidth: 1,
+    borderBottomColor: C.border,
+    paddingTop: Platform.OS === "android" ? 16 : 8,
+  },
+  headerRow: {
     flexDirection: "row",
     justifyContent: "space-between",
-    alignItems: "flex-end",
+    alignItems: "center",
+    paddingHorizontal: 20,
+    paddingBottom: 12,
   },
   headerTitle: {
-    fontSize: 26,
-    fontWeight: "800",
+    fontSize: 20,
+    fontWeight: "700",
     color: C.text,
-    letterSpacing: -0.5,
+    letterSpacing: -0.4,
   },
-  headerSub: { fontSize: 14, color: C.textSub, marginTop: 2 },
-  resetIcon: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: C.card,
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 1,
-    borderColor: C.border,
+  headerMeta: {
+    fontSize: 13,
+    color: C.textSub,
+    marginTop: 2,
+    fontWeight: "500",
   },
-  resetIconText: { fontSize: 18, color: C.textSub },
+  headerResetBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: C.surfaceMuted,
+  },
+  headerResetText: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: C.textSub,
+  },
 
-  // Progress
-  progressBg: {
+  // Progress Track
+  progressTrack: {
     height: 3,
-    backgroundColor: C.border,
-    marginHorizontal: 20,
-    borderRadius: 2,
+    backgroundColor: C.surfaceMuted,
+    width: "100%",
   },
-  progressFill: { height: 3, backgroundColor: C.accent, borderRadius: 2 },
+  progressFill: {
+    height: 3,
+    backgroundColor: C.primary,
+  },
 
-  // Step counter
-  stepCounter: { paddingHorizontal: 20, paddingTop: 6 },
-  stepCountText: { fontSize: 11, color: C.textMuted, fontWeight: "600" },
-
-  // Pills
-  pillRow: { paddingHorizontal: 16, paddingVertical: 10, gap: 8 },
-  pill: {
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: 20,
-    backgroundColor: C.card,
+  // Step Tabs
+  tabRow: {
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    gap: 8,
+  },
+  tab: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: C.surface,
     borderWidth: 1,
     borderColor: C.border,
   },
-  pillActive: { backgroundColor: C.accentSoft, borderColor: C.accent },
-  pillDone: { backgroundColor: C.greenSoft, borderColor: C.green },
-  pillText: { fontSize: 12, color: C.textSub, fontWeight: "600" },
-  pillTextActive: { color: C.accent },
-  pillTextDone: { color: C.green },
-
-  // Scroll
-  scrollContent: { padding: 20, paddingBottom: 24},
-   footer: {
-    flexDirection: "row",
-    gap: 12,
-    paddingHorizontal: 20,
-    paddingTop: 12,
-    paddingBottom: Platform.OS === "ios" ? 28 : 16,
-    backgroundColor: C.bg,
-    borderTopWidth: 1,
-    borderTopColor: C.border,
+  tabActive: {
+    backgroundColor: C.primaryLight,
+    borderColor: C.primary,
+  },
+  tabDone: {
+    backgroundColor: C.surfaceMuted,
+    borderColor: C.border,
+  },
+  tabText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: C.textSub,
+  },
+  tabTextActive: {
+    color: C.primary,
+  },
+  tabTextDone: {
+    color: C.text,
   },
 
-  // Step card
-  stepCard: { marginBottom: 8 },
+  // Scroll Area
+  scrollContent: {
+    padding: 16,
+    paddingBottom: 32,
+  },
+  scrollContentWide: {
+    paddingVertical: 28,
+    paddingHorizontal: 20,
+  },
+
+  // Card Surface
+  card: {
+    backgroundColor: C.surface,
+    borderRadius: 16,
+    padding: 24,
+    marginBottom: 16,
+    borderWidth: 1,
+    borderColor: C.border,
+    ...Platform.select({
+      ios: {
+        shadowColor: "#0F172A",
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.04,
+        shadowRadius: 8,
+      },
+      android: {
+        elevation: 1,
+      },
+      web: {
+        boxShadow: "0 1px 3px rgba(15, 23, 42, 0.04)",
+      },
+    }),
+  },
   stepTitle: {
     fontSize: 22,
-    fontWeight: "800",
+    fontWeight: "700",
     color: C.text,
-    marginBottom: 4,
-    letterSpacing: -0.3,
+    letterSpacing: -0.4,
   },
   stepSub: {
     fontSize: 14,
     color: C.textSub,
-    marginBottom: 24,
+    marginTop: 4,
     lineHeight: 20,
   },
+  divider: {
+    height: 1,
+    backgroundColor: C.border,
+    marginVertical: 20,
+  },
 
-  // Fields
-  fieldWrap: { marginBottom: 20 },
+  // Form Fields
+  fieldWrap: {
+    marginBottom: 18,
+  },
   fieldLabel: {
-    fontSize: 12,
-    fontWeight: "700",
-    color: C.textSub,
-    marginBottom: 8,
-    textTransform: "uppercase",
-    letterSpacing: 0.6,
+    fontSize: 13,
+    fontWeight: "600",
+    color: C.text,
+    marginBottom: 6,
   },
   inputWrap: {
     flexDirection: "row",
     alignItems: "center",
-    borderWidth: 1.5,
-    borderRadius: 12,
+    backgroundColor: C.surface,
+    borderWidth: 1,
+    borderColor: C.border,
+    borderRadius: 10,
     paddingHorizontal: 14,
-    height: 52,
+    height: 50,
+  },
+  inputWrapFocused: {
+    borderColor: C.borderFocus,
+    backgroundColor: "#FFFFFF",
   },
   prefix: {
     fontSize: 16,
-    color: C.textSub,
-    marginRight: 6,
     fontWeight: "600",
+    color: C.textSub,
+    marginRight: 8,
   },
-  input: { flex: 1, fontSize: 18, color: C.text, fontWeight: "700" },
-  hint: { fontSize: 12, color: C.textMuted, marginTop: 6 },
+  suffix: {
+    fontSize: 15,
+    fontWeight: "600",
+    color: C.textSub,
+    marginLeft: 8,
+  },
+  input: {
+    flex: 1,
+    fontSize: 17,
+    fontWeight: "600",
+    color: C.text,
+    fontVariant: ["tabular-nums"],
+    ...(Platform.OS === "web" ? { outlineStyle: "none" } : {}),
+  },
+  hint: {
+    fontSize: 12,
+    color: C.textMuted,
+    marginTop: 5,
+    lineHeight: 16,
+  },
 
-  // Row utils
+  // Helpers
   rowBetween: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
   },
-  rowCenter: { flexDirection: "row", alignItems: "center" },
+  rowCenter: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
 
-  // Percent field
-  pctBadge: { fontSize: 15, fontWeight: "800" },
+  // Percentage Controls
+  pctBadge: {
+    fontSize: 13,
+    fontWeight: "700",
+    fontVariant: ["tabular-nums"],
+  },
   pctBarBg: {
     height: 6,
-    backgroundColor: C.border,
+    backgroundColor: C.surfaceMuted,
     borderRadius: 3,
-    marginVertical: 10,
     overflow: "hidden",
   },
-  pctBarFill: { height: 6, borderRadius: 3 },
+  pctBarFill: {
+    height: 6,
+    borderRadius: 3,
+  },
 
-  // Income badge (step 0)
-  incomeBadge: {
-    backgroundColor: C.accentSoft,
-    borderRadius: 14,
+  // Subtotals & Callouts
+  calloutPrimary: {
+    marginTop: 4,
     padding: 16,
+    borderRadius: 12,
+    backgroundColor: C.primaryLight,
+    borderWidth: 1,
+    borderColor: C.primaryBorder,
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+  calloutNeutral: {
     marginTop: 4,
+    padding: 14,
+    borderRadius: 12,
+    backgroundColor: C.surfaceMuted,
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    borderWidth: 1,
-    borderColor: C.accent + "50",
   },
-  incomeBadgeLabel: { fontSize: 13, color: C.accent, fontWeight: "600" },
-  incomeBadgeAmount: { fontSize: 20, color: C.accent, fontWeight: "800" },
-
-  // Category total (steps 1-4)
-  categoryTotal: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    backgroundColor: C.surface,
-    borderRadius: 10,
-    padding: 12,
-    marginTop: 4,
-    borderWidth: 1,
-    borderColor: C.border,
+  calloutLabel: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: C.textSub,
   },
-  categoryTotalLabel: { fontSize: 13, color: C.textSub, fontWeight: "600" },
-  categoryTotalAmt: { fontSize: 16, fontWeight: "800" },
-
-  // Income card (summary)
-  incomeCard: {
-    backgroundColor: C.accentSoft,
-    borderRadius: 16,
-    padding: 20,
-    marginBottom: 16,
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    borderWidth: 1,
-    borderColor: C.accent + "40",
-  },
-  incomeCardLabel: {
-    fontSize: 14,
-    color: C.accent,
+  calloutValuePrimary: {
+    fontSize: 18,
     fontWeight: "700",
-    marginBottom: 2,
+    color: C.primary,
+    fontVariant: ["tabular-nums"],
   },
-  incomeCardSub: { fontSize: 11, color: C.textMuted },
-  incomeCardAmount: { fontSize: 24, color: C.accent, fontWeight: "900" },
+  calloutValueNeutral: {
+    fontSize: 16,
+    fontWeight: "700",
+    color: C.text,
+    fontVariant: ["tabular-nums"],
+  },
 
-  // Summary block
-  summaryBlock: {
-    backgroundColor: C.surface,
-    borderRadius: 16,
-    padding: 16,
-    marginBottom: 12,
-    borderWidth: 1,
-    borderColor: C.border,
+  // Review Summary
+  metricsGrid: {
+    flexDirection: "row",
+    gap: 12,
+    marginBottom: 14,
   },
-  summaryRow: { marginBottom: 16 },
-  rowIcon: { fontSize: 16, marginRight: 8 },
-  summaryLabel: { fontSize: 14, color: C.text, fontWeight: "600" },
-  summaryAmount: { fontSize: 14, fontWeight: "800" },
-  summaryPct: { fontSize: 12, color: C.textSub },
+  metricBox: {
+    flex: 1,
+    backgroundColor: C.surfaceMuted,
+    borderRadius: 12,
+    padding: 14,
+  },
+  metricLabel: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: C.textSub,
+    marginBottom: 4,
+  },
+  metricValue: {
+    fontSize: 18,
+    fontWeight: "700",
+    color: C.text,
+    fontVariant: ["tabular-nums"],
+  },
+  statusBanner: {
+    borderWidth: 1,
+    borderRadius: 12,
+    padding: 16,
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+  statusTitle: {
+    fontSize: 14,
+    fontWeight: "700",
+  },
+  statusHint: {
+    fontSize: 12,
+    color: C.textSub,
+    marginTop: 2,
+    lineHeight: 16,
+  },
+  statusAmount: {
+    fontSize: 18,
+    fontWeight: "700",
+    fontVariant: ["tabular-nums"],
+  },
+  statusPct: {
+    fontSize: 12,
+    fontWeight: "600",
+    marginTop: 2,
+    fontVariant: ["tabular-nums"],
+  },
+  sectionHeader: {
+    fontSize: 15,
+    fontWeight: "700",
+    color: C.text,
+    marginBottom: 16,
+  },
+  breakdownList: {
+    gap: 14,
+  },
+  summaryRow: {
+    gap: 6,
+  },
+  dot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    marginRight: 8,
+  },
+  summaryLabel: {
+    fontSize: 14,
+    fontWeight: "500",
+    color: C.text,
+  },
+  summaryAmount: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: C.text,
+    fontVariant: ["tabular-nums"],
+  },
+  summaryPct: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: C.textMuted,
+    marginLeft: 8,
+    minWidth: 32,
+    textAlign: "right",
+    fontVariant: ["tabular-nums"],
+  },
   summaryBarBg: {
-    height: 4,
-    backgroundColor: C.border,
-    borderRadius: 2,
-    marginTop: 8,
+    height: 6,
+    backgroundColor: C.surfaceMuted,
+    borderRadius: 3,
     overflow: "hidden",
   },
-  summaryBarFill: { height: 4, borderRadius: 2 },
-
-  // Total expenses row
-  totalExpRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    paddingHorizontal: 4,
-    marginBottom: 12,
+  summaryBarFill: {
+    height: 6,
+    borderRadius: 3,
   },
-  totalExpLabel: { fontSize: 13, color: C.textSub, fontWeight: "600" },
-  totalExpAmt: { fontSize: 14, color: C.text, fontWeight: "800" },
-
-  // Remaining card
-  remainCard: {
-    borderRadius: 16,
-    padding: 18,
-    marginBottom: 20,
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    borderWidth: 1.5,
-  },
-  remainLabel: { fontSize: 15, color: C.text, fontWeight: "800" },
-  remainHint: { fontSize: 12, color: C.textSub, marginTop: 2 },
-  remainAmount: { fontSize: 22, fontWeight: "900" },
-  remainPct: { fontSize: 12, fontWeight: "600", marginTop: 2 },
-
-  // Error box
   errorBox: {
-    backgroundColor: C.redSoft,
+    backgroundColor: C.dangerBg,
+    borderWidth: 1,
+    borderColor: C.dangerBorder,
     borderRadius: 10,
     padding: 12,
-    marginBottom: 12,
-    borderWidth: 1,
-    borderColor: C.red + "50",
+    marginBottom: 14,
   },
-  errorText: { color: C.red, fontSize: 13, fontWeight: "600" },
-
-  // Save button
-  saveBtn: {
-    backgroundColor: C.accent,
-    borderRadius: 14,
-    paddingVertical: 16,
-    alignItems: "center",
+  errorText: {
+    color: C.danger,
+    fontSize: 13,
+    fontWeight: "600",
+  },
+  resetOutlineWrap: {
     marginTop: 4,
-    marginBottom: 12,
   },
-  saveBtnDisabled: { opacity: 0.6 },
-  saveBtnSuccess: { backgroundColor: C.green },
-  saveBtnRow: { flexDirection: "row", alignItems: "center" },
-  saveBtnText: {
-    fontSize: 17,
-    fontWeight: "800",
+  resetOutlineBtn: {
+    alignItems: "center",
+    paddingVertical: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: C.border,
+    backgroundColor: C.surface,
+  },
+  resetOutlineText: {
+    fontSize: 14,
+    fontWeight: "600",
+    color: C.textSub,
+  },
+
+  // Sticky Footer
+  footerBar: {
+    backgroundColor: C.surface,
+    borderTopWidth: 1,
+    borderTopColor: C.border,
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+  },
+  footerInner: {
+    flexDirection: "row",
+    gap: 12,
+  },
+  btnSecondary: {
+    height: 48,
+    borderRadius: 10,
+    backgroundColor: C.surface,
+    borderWidth: 1,
+    borderColor: C.border,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  btnSecondaryText: {
+    fontSize: 15,
+    fontWeight: "600",
+    color: C.text,
+  },
+  btnPrimary: {
+    height: 48,
+    borderRadius: 10,
+    backgroundColor: C.primary,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  btnPrimaryText: {
+    fontSize: 15,
+    fontWeight: "600",
     color: "#FFFFFF",
-    letterSpacing: 0.3,
   },
-
-  // Reset button
-  resetBtn: {
-    borderRadius: 14,
-    paddingVertical: 14,
-    alignItems: "center",
-    borderWidth: 1,
-    borderColor: C.border,
-    backgroundColor: C.card,
-  },
-  resetBtnText: { fontSize: 15, fontWeight: "700", color: C.textSub },
-
-  // Nav buttons
-  navRow: { flexDirection: "row", gap: 12, marginTop: 28 },
-  navBack: {
-    flex: 1,
-    backgroundColor: C.card,
-    borderRadius: 14,
-    paddingVertical: 15,
-    alignItems: "center",
-    borderWidth: 1,
-    borderColor: C.border,
-  },
-  navBackText: { fontSize: 15, fontWeight: "700", color: C.textSub },
-  navNext: {
-    flex: 2,
-    backgroundColor: C.accent,
-    borderRadius: 14,
-    paddingVertical: 15,
-    alignItems: "center",
-  },
-  navNextText: { fontSize: 15, fontWeight: "800", color: "#FFFFFF" },
 });

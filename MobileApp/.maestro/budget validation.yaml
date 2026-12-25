@@ -1,0 +1,12 @@
+# TEST 3: Budget Maker validation - monthly salary is required
+appId: host.exp.exponent
+---
+- runFlow: subflows/register_and_open_maker.yaml
+
+# Tap Next with the salary empty, and capture what the phone shows
+- tapOn: "Next →"
+- takeScreenshot: 03_after_empty_next
+# Matches the alert message only (the field label also contains "monthly salary")
+- assertVisible: "Please enter your monthly salary.*"
+- tapOn: "OK"
+- assertVisible: "Step 1 of 7"

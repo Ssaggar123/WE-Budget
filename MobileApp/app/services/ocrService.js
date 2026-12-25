@@ -1,4 +1,4 @@
-const BASE_URL = "http://10.176.81.104:3000/api";
+import { BASE_URL } from "./config";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
 export const scanReceipt = async (base64Image) => {

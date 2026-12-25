@@ -1,0 +1,68 @@
+# Reusable: fresh app -> register -> sign in -> open the Budget Maker tab.
+# Needs the env var EXPO_URL and the backend running.
+appId: host.exp.exponent
+---
+- runFlow: launch_app.yaml
+
+# A unique email each run so registration never collides
+- evalScript: ${output.email = 'e2e' + Date.now() + '@test.com'}
+
+# ---------- Register ----------
+- tapOn: "Register"
+- tapOn: "Sumit Sharma"
+- inputText: "E2E Tester"
+- hideKeyboard
+- tapOn: "you@example.com"
+- inputText: ${output.email}
+- hideKeyboard
+- tapOn: "Min. 6 characters"
+- inputText: "123456"
+- hideKeyboard
+- scrollUntilVisible:
+    element: "Re-enter password"
+- tapOn: "Re-enter password"
+- inputText: "123456"
+- hideKeyboard
+- scrollUntilVisible:
+    element: "Create Account"
+- tapOn: "Create Account"
+
+# After registering, this app returns to the login screen, so sign in with
+# the account we just created.
+- extendedWaitUntil:
+    visible: "(Sign In|Error|Tracker|.*⚠.*)"
+    timeout: 20000
+- takeScreenshot: 02_after_register
+# If registration failed, the auth screen shows a "⚠ <message>" box.
+- assertNotVisible: ".*⚠.*"
+- runFlow:
+    when:
+      visible: "Sign In"
+    commands:
+      - tapOn: "you@example.com"
+      - inputText: ${output.email}
+      - hideKeyboard
+      - tapOn: "Min. 6 characters"
+      - inputText: "123456"
+      - hideKeyboard
+      - tapOn: "Sign In"
+
+# Logged in: the Tracker opens. A brand-new user has no budget plan yet, so
+# wait for the API result (the Error alert or the empty-state text).
+- extendedWaitUntil:
+    visible: "(Error|No budget plan found|.*⚠.*)"
+    timeout: 30000
+- takeScreenshot: 02_after_login
+- assertNotVisible: ".*⚠.*"
+- runFlow:
+    when:
+      visible: "Error"
+    commands:
+      - tapOn: "OK"
+
+# Open the Budget Maker tab (testID set in App.jsx)
+- tapOn:
+    id: "tab-maker"
+# "Step 1 of 7" only exists on the Budget Maker screen
+- assertVisible: "Step 1 of 7"
+- takeScreenshot: 02_budget_maker_opened

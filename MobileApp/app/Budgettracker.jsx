@@ -1,57 +1,147 @@
 import { scanReceipt } from "./services/ocrService";
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import {
-  View, Text, TouchableOpacity, ScrollView, StyleSheet,
-  Animated, Dimensions, StatusBar, Alert, ActivityIndicator,
-  Modal, TextInput, Platform, RefreshControl,
+  View,
+  Text,
+  TouchableOpacity,
+  ScrollView,
+  StyleSheet,
+  Animated,
+  StatusBar,
+  Alert,
+  ActivityIndicator,
+  Modal,
+  TextInput,
+  Platform,
+  RefreshControl,
+  SafeAreaView,
+  useWindowDimensions,
 } from "react-native";
 import * as ImagePicker from "expo-image-picker";
 
 import { getMonthSummary, addExpense } from "./services/expenseService";
 
-const { width } = Dimensions.get("window");
+const USE_NATIVE_DRIVER = Platform.OS !== "web";
 
-// ── Design tokens ─────────────────────────────────────────────────
+// ── Design tokens (Editorial Light) ───────────────────────────────
 const C = {
-  bg:         "#0D0F14",
-  surface:    "#161A23",
-  card:       "#1E2330",
-  border:     "#2A3045",
-  accent:     "#6C63FF",
-  accentSoft: "#2D2B55",
-  green:      "#2ECC71",
-  greenSoft:  "#1A3D2B",
-  amber:      "#F39C12",
-  amberSoft:  "#3D2E0A",
-  red:        "#E74C3C",
-  redSoft:    "#3D1A1A",
-  text:       "#FFFFFF",
-  textSub:    "#8892A4",
-  textMuted:  "#4A5568",
+  bg: "#F8F9FA",
+  surface: "#FFFFFF",
+  surfaceMuted: "#F1F5F9",
+  border: "#E2E8F0",
+  borderFocus: "#0F766E",
+  primary: "#0F766E",
+  primaryLight: "#F0FDFA",
+  primaryBorder: "#99F6E4",
+  text: "#0F172A",
+  textSub: "#475569",
+  textMuted: "#94A3B8",
+  success: "#15803D",
+  successBg: "#F0FDF4",
+  successBorder: "#BBF7D0",
+  warning: "#B45309",
+  warningBg: "#FFFBEB",
+  warningBorder: "#FDE68A",
+  danger: "#DC2626",
+  dangerBg: "#FEF2F2",
+  dangerBorder: "#FECACA",
 };
 
 const CATEGORY_META = {
-  Housing:       { icon: "🏠", color: "#6C63FF" },
-  Transport:     { icon: "🚗", color: "#3498DB" },
-  Food:          { icon: "🍽️", color: "#E67E22" },
-  Health:        { icon: "❤️",  color: "#E74C3C" },
-  Savings:       { icon: "🏦", color: "#2ECC71" },
-  Investments:   { icon: "📈", color: "#9B59B6" },
-  Entertainment: { icon: "🎬", color: "#F1C40F" },
-  Misc:          { icon: "🔖", color: "#8892A4" },
+  Housing: { color: "#0F766E", tag: "HSG" },
+  Transport: { color: "#4F46E5", tag: "TRN" },
+  Food: { color: "#D97706", tag: "FOD" },
+  Health: { color: "#BE123C", tag: "HLT" },
+  Savings: { color: "#15803D", tag: "SAV" },
+  Investments: { color: "#0369A1", tag: "INV" },
+  Entertainment: { color: "#7C3AED", tag: "ENT" },
+  Misc: { color: "#64748B", tag: "MSC" },
 };
 
 const CATEGORIES = Object.keys(CATEGORY_META);
 
 const MONTHS = [
-  "January","February","March","April","May","June",
-  "July","August","September","October","November","December",
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December",
 ];
 
-// ── Notification setup ────────────────────────────────────────────
-const sendLocalNotification = async (title, body) => {
-  Alert.alert(title, body);
+// Cross-platform alert (Alert.alert is a no-op on web)
+const showAlert = (title, message, buttons) => {
+  if (Platform.OS === "web") {
+    const text = message ? `${title}\n\n${message}` : title;
+    if (buttons && buttons.length > 1) {
+      const ok = window.confirm(text);
+      const target = ok
+        ? buttons.find((b) => b.style !== "cancel")
+        : buttons.find((b) => b.style === "cancel");
+      if (target && target.onPress) target.onPress();
+    } else {
+      window.alert(text);
+      if (buttons && buttons[0] && buttons[0].onPress) buttons[0].onPress();
+    }
+  } else {
+    Alert.alert(title, message, buttons);
+  }
 };
+
+const IMAGE_TYPES = ImagePicker.MediaTypeOptions
+  ? ImagePicker.MediaTypeOptions.Images
+  : ["images"];
+
+const getBase64 = (asset) => {
+  if (asset.base64) return asset.base64;
+  if (asset.uri && asset.uri.startsWith("data:")) return asset.uri.split(",")[1];
+  return null;
+};
+
+const sendLocalNotification = async (title, body) => {
+  showAlert(title, body);
+};
+
+// ── Tactile pressable button ──────────────────────────────────────
+function PressScaleButton({
+  children,
+  onPress,
+  style,
+  disabled = false,
+  pressScale = 0.97,
+}) {
+  const scale = useRef(new Animated.Value(1)).current;
+
+  const handlePressIn = () => {
+    if (disabled) return;
+    Animated.spring(scale, {
+      toValue: pressScale,
+      useNativeDriver: USE_NATIVE_DRIVER,
+      speed: 45,
+      bounciness: 4,
+    }).start();
+  };
+
+  const handlePressOut = () => {
+    Animated.spring(scale, {
+      toValue: 1,
+      useNativeDriver: USE_NATIVE_DRIVER,
+      speed: 35,
+      bounciness: 6,
+    }).start();
+  };
+
+  return (
+    <Animated.View style={[{ transform: [{ scale }] }, style]}>
+      <TouchableOpacity
+        onPress={onPress}
+        onPressIn={handlePressIn}
+        onPressOut={handlePressOut}
+        disabled={disabled}
+        activeOpacity={0.9}
+        style={styles.pressableFill}
+      >
+        {children}
+      </TouchableOpacity>
+    </Animated.View>
+  );
+}
 
 // ── Animated progress bar ─────────────────────────────────────────
 function ProgressBar({ pct, color, height = 6 }) {
@@ -59,10 +149,10 @@ function ProgressBar({ pct, color, height = 6 }) {
 
   useEffect(() => {
     Animated.spring(anim, {
-      toValue: Math.min(pct / 100, 1),
+      toValue: Math.min(Math.max(pct || 0, 0) / 100, 1),
       useNativeDriver: false,
-      tension: 60,
-      friction: 10,
+      speed: 18,
+      bounciness: 5,
     }).start();
   }, [pct]);
 
@@ -74,117 +164,166 @@ function ProgressBar({ pct, color, height = 6 }) {
   return (
     <View style={[styles.progressBg, { height }]}>
       <Animated.View
-        style={[styles.progressFill, { width: barWidth, backgroundColor: color, height }]}
+        style={[
+          styles.progressFill,
+          { width: barWidth, backgroundColor: color, height },
+        ]}
       />
     </View>
   );
 }
 
 // ── Category card ─────────────────────────────────────────────────
-function CategoryCard({ data, onAddPress }) {
-  const meta = CATEGORY_META[data.category];
-  const statusColor =
-    data.status === "exceeded" ? C.red :
-    data.status === "warning"  ? C.amber : C.green;
-  const statusBg =
-    data.status === "exceeded" ? C.redSoft :
-    data.status === "warning"  ? C.amberSoft : C.greenSoft;
+function CategoryCard({ data, onAddPress, isCompact }) {
+  const meta = CATEGORY_META[data.category] || { color: C.primary, tag: "CAT" };
+  const isExceeded = data.status === "exceeded";
+  const isWarning = data.status === "warning";
 
-  const scaleAnim = useRef(new Animated.Value(1)).current;
+  const statusColor = isExceeded ? C.danger : isWarning ? C.warning : C.success;
+  const statusBg = isExceeded ? C.dangerBg : isWarning ? C.warningBg : C.successBg;
+  const statusBorder = isExceeded
+    ? C.dangerBorder
+    : isWarning
+    ? C.warningBorder
+    : C.successBorder;
 
-  const onPress = () => {
-    Animated.sequence([
-      Animated.timing(scaleAnim, { toValue: 0.96, duration: 80, useNativeDriver: true }),
-      Animated.spring(scaleAnim, { toValue: 1, useNativeDriver: true }),
-    ]).start(() => onAddPress(data.category));
-  };
+  const statusLabel = isExceeded
+    ? "Exceeded"
+    : isWarning
+    ? "Warning"
+    : data.status === "moderate"
+    ? "Moderate"
+    : "On Track";
 
   return (
-    <Animated.View style={[styles.catCard, { transform: [{ scale: scaleAnim }] }]}>
+    <View style={[styles.card, isCompact && { padding: 16 }]}>
       <View style={styles.catHeader}>
         <View style={styles.catLeft}>
-          <View style={[styles.catIconWrap, { backgroundColor: meta.color + "20" }]}>
-            <Text style={styles.catIcon}>{meta.icon}</Text>
+          <View
+            style={[
+              styles.catBadge,
+              {
+                backgroundColor: meta.color + "14",
+                borderColor: meta.color + "35",
+              },
+            ]}
+          >
+            <Text style={[styles.catBadgeText, { color: meta.color }]}>
+              {meta.tag}
+            </Text>
           </View>
           <View>
             <Text style={styles.catName}>{data.category}</Text>
-            <Text style={styles.catCount}>{data.count} expense{data.count !== 1 ? "s" : ""}</Text>
-          </View>
-        </View>
-        <View style={styles.catRight}>
-          <View style={[styles.statusPill, { backgroundColor: statusBg }]}>
-            <Text style={[styles.statusText, { color: statusColor }]}>
-              {data.status === "exceeded" ? "Exceeded" :
-               data.status === "warning"  ? "Warning"  :
-               data.status === "moderate" ? "Moderate" : "Safe"}
+            <Text style={styles.catCount}>
+              {data.count} {data.count === 1 ? "entry" : "entries"}
             </Text>
           </View>
-          <TouchableOpacity style={styles.addBtn} onPress={onPress}>
-            <Text style={styles.addBtnText}>+</Text>
-          </TouchableOpacity>
+        </View>
+
+        <View style={styles.catRight}>
+          <View
+            style={[
+              styles.statusPill,
+              { backgroundColor: statusBg, borderColor: statusBorder },
+            ]}
+          >
+            <Text style={[styles.statusText, { color: statusColor }]}>
+              {statusLabel}
+            </Text>
+          </View>
+
+          <PressScaleButton
+            onPress={() => onAddPress(data.category)}
+            pressScale={0.92}
+          >
+            <View style={styles.addCircleBtn}>
+              <Text style={styles.addCircleBtnText}>+</Text>
+            </View>
+          </PressScaleButton>
         </View>
       </View>
 
-      <ProgressBar pct={data.pct} color={meta.color} height={5} />
+      <ProgressBar pct={data.pct} color={meta.color} height={6} />
 
       <View style={styles.catFooter}>
         <View>
-          <Text style={styles.catSpentLabel}>Spent</Text>
-          <Text style={[styles.catSpentAmt, { color: meta.color }]}>
-            ₹{data.spent.toLocaleString("en-IN")}
+          <Text style={styles.catMetaLabel}>Spent</Text>
+          <Text style={styles.catSpentAmt}>
+            ₹{Number(data.spent || 0).toLocaleString("en-IN")}
           </Text>
         </View>
+
         <View style={{ alignItems: "center" }}>
-          <Text style={styles.catPctLabel}>{data.pct}%</Text>
-          <Text style={styles.catPctSub}>used</Text>
+          <Text style={styles.catPctValue}>{data.pct}%</Text>
+          <Text style={styles.catMetaLabel}>utilized</Text>
         </View>
+
         <View style={{ alignItems: "flex-end" }}>
-          <Text style={styles.catSpentLabel}>Limit</Text>
+          <Text style={styles.catMetaLabel}>Budget</Text>
           <Text style={styles.catLimitAmt}>
-            ₹{data.limit.toLocaleString("en-IN")}
+            ₹{Number(data.limit || 0).toLocaleString("en-IN")}
           </Text>
         </View>
       </View>
 
       {data.remaining > 0 && (
-        <Text style={styles.catRemain}>
-          ₹{data.remaining.toLocaleString("en-IN")} remaining
+        <Text style={[styles.catDelta, { color: C.success }]}>
+          ₹{Number(data.remaining).toLocaleString("en-IN")} remaining
         </Text>
       )}
-      {data.status === "exceeded" && (
-        <Text style={[styles.catRemain, { color: C.red }]}>
-          ₹{Math.abs(data.limit - data.spent).toLocaleString("en-IN")} over limit
+      {isExceeded && (
+        <Text style={[styles.catDelta, { color: C.danger }]}>
+          ₹{Math.abs((data.limit || 0) - (data.spent || 0)).toLocaleString("en-IN")} over limit
         </Text>
       )}
-    </Animated.View>
+    </View>
   );
 }
 
 // ── Add Expense Modal ─────────────────────────────────────────────
-function AddExpenseModal({ visible, onClose, onSave, defaultCategory, scanning, prefill }) {
+function AddExpenseModal({
+  visible,
+  onClose,
+  onSave,
+  defaultCategory,
+  scanning,
+  prefill,
+  isWide,
+}) {
   const [amount, setAmount] = useState("");
   const [category, setCategory] = useState(defaultCategory || "Food");
   const [description, setDescription] = useState("");
-  const slideAnim = useRef(new Animated.Value(300)).current;
+  const [focusedField, setFocusedField] = useState(null);
+  const slideAnim = useRef(new Animated.Value(24)).current;
+  const fadeAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
     if (visible) {
       setAmount(prefill?.amount || "");
       setDescription(prefill?.description || "");
       setCategory(prefill?.category || defaultCategory || "Food");
-      Animated.spring(slideAnim, {
-        toValue: 0, tension: 80, friction: 12, useNativeDriver: true,
-      }).start();
-    } else {
-      Animated.timing(slideAnim, {
-        toValue: 300, duration: 200, useNativeDriver: true,
-      }).start();
+      slideAnim.setValue(24);
+      fadeAnim.setValue(0);
+      Animated.parallel([
+        Animated.timing(fadeAnim, {
+          toValue: 1,
+          duration: 180,
+          useNativeDriver: USE_NATIVE_DRIVER,
+        }),
+        Animated.spring(slideAnim, {
+          toValue: 0,
+          useNativeDriver: USE_NATIVE_DRIVER,
+          speed: 26,
+          bounciness: 5,
+        }),
+      ]).start();
     }
   }, [visible, defaultCategory, prefill]);
 
   const handleSave = () => {
-    if (!amount || isNaN(parseFloat(amount)) || parseFloat(amount) <= 0) {
-      Alert.alert("Invalid amount", "Please enter a valid amount.");
+    const parsed = parseFloat(amount);
+    if (!amount || isNaN(parsed) || parsed <= 0) {
+      showAlert("Invalid Amount", "Please enter a valid expense amount.");
       return;
     }
     onSave({ amount, category, description });
@@ -195,39 +334,70 @@ function AddExpenseModal({ visible, onClose, onSave, defaultCategory, scanning, 
   if (!visible) return null;
 
   return (
-    <Modal transparent animationType="fade" visible={visible} onRequestClose={onClose}>
-      <View style={styles.modalOverlay}>
-        <Animated.View style={[styles.modalSheet, { transform: [{ translateY: slideAnim }] }]}>
+    <Modal
+      transparent
+      animationType="none"
+      visible={visible}
+      onRequestClose={onClose}
+    >
+      <Animated.View style={[styles.modalOverlay, { opacity: fadeAnim }]}>
+        <Animated.View
+          style={[
+            styles.modalSheet,
+            isWide && styles.modalSheetWide,
+            { transform: [{ translateY: slideAnim }] },
+          ]}
+        >
           <View style={styles.modalHandle} />
 
-          <Text style={styles.modalTitle}>
-            {scanning ? "📷 Receipt Scanned" : "Add Expense"}
-          </Text>
+          <View style={styles.modalHeaderRow}>
+            <Text style={styles.modalTitle}>
+              {scanning ? "Receipt Details" : "Add Expense"}
+            </Text>
+            {scanning && (
+              <View style={styles.scannedBadge}>
+                <Text style={styles.scannedBadgeText}>OCR Scanned</Text>
+              </View>
+            )}
+          </View>
 
           {/* Amount */}
-          <View style={styles.modalFieldWrap}>
-            <Text style={styles.modalLabel}>AMOUNT</Text>
-            <View style={styles.modalInputWrap}>
-              <Text style={styles.modalPrefix}>₹</Text>
+          <View style={styles.fieldWrap}>
+            <Text
+              style={[
+                styles.fieldLabel,
+                focusedField === "amount" && { color: C.primary },
+              ]}
+            >
+              Amount
+            </Text>
+            <View
+              style={[
+                styles.inputWrap,
+                focusedField === "amount" && styles.inputWrapFocused,
+              ]}
+            >
+              <Text style={styles.prefix}>₹</Text>
               <TextInput
-                style={styles.modalInput}
+                style={styles.input}
                 value={amount}
                 onChangeText={setAmount}
                 placeholder="0"
                 placeholderTextColor={C.textMuted}
                 keyboardType="numeric"
                 autoFocus={!scanning}
+                onFocus={() => setFocusedField("amount")}
+                onBlur={() => setFocusedField(null)}
               />
             </View>
-           
           </View>
 
           {/* Category selector */}
-          <Text style={styles.modalLabel}>CATEGORY</Text>
+          <Text style={styles.fieldLabel}>Category</Text>
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
-            style={styles.catScroll}
+            contentContainerStyle={styles.catChipRow}
           >
             {CATEGORIES.map((cat) => {
               const meta = CATEGORY_META[cat];
@@ -236,13 +406,24 @@ function AddExpenseModal({ visible, onClose, onSave, defaultCategory, scanning, 
                 <TouchableOpacity
                   key={cat}
                   onPress={() => setCategory(cat)}
+                  activeOpacity={0.75}
                   style={[
-                    styles.catPill,
-                    selected && { backgroundColor: meta.color + "30", borderColor: meta.color },
+                    styles.catChip,
+                    selected && {
+                      backgroundColor: C.primaryLight,
+                      borderColor: C.primary,
+                    },
                   ]}
                 >
-                  <Text style={styles.catPillIcon}>{meta.icon}</Text>
-                  <Text style={[styles.catPillText, selected && { color: meta.color }]}>
+                  <View
+                    style={[styles.miniDot, { backgroundColor: meta.color }]}
+                  />
+                  <Text
+                    style={[
+                      styles.catChipText,
+                      selected && { color: C.primary, fontWeight: "700" },
+                    ]}
+                  >
                     {cat}
                   </Text>
                 </TouchableOpacity>
@@ -251,38 +432,60 @@ function AddExpenseModal({ visible, onClose, onSave, defaultCategory, scanning, 
           </ScrollView>
 
           {/* Description */}
-          <View style={styles.modalFieldWrap}>
-            <Text style={styles.modalLabel}>DESCRIPTION (optional)</Text>
-            <View style={styles.modalInputWrap}>
+          <View style={styles.fieldWrap}>
+            <Text
+              style={[
+                styles.fieldLabel,
+                focusedField === "desc" && { color: C.primary },
+              ]}
+            >
+              Note (Optional)
+            </Text>
+            <View
+              style={[
+                styles.inputWrap,
+                focusedField === "desc" && styles.inputWrapFocused,
+              ]}
+            >
               <TextInput
-                style={[styles.modalInput, { fontSize: 15 }]}
+                style={[styles.input, { fontSize: 15, fontWeight: "500" }]}
                 value={description}
                 onChangeText={setDescription}
-                placeholder="e.g. Grocery run, Petrol"
+                placeholder="e.g., Grocery market, metro card recharge"
                 placeholderTextColor={C.textMuted}
                 keyboardType="default"
+                onFocus={() => setFocusedField("desc")}
+                onBlur={() => setFocusedField(null)}
               />
             </View>
           </View>
 
           {/* Actions */}
           <View style={styles.modalActions}>
-            <TouchableOpacity style={styles.modalCancel} onPress={onClose}>
-              <Text style={styles.modalCancelText}>Cancel</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.modalSave} onPress={handleSave}>
-              <Text style={styles.modalSaveText}>Add Expense</Text>
-            </TouchableOpacity>
+            <PressScaleButton onPress={onClose} style={styles.flex1}>
+              <View style={styles.btnSecondary}>
+                <Text style={styles.btnSecondaryText}>Cancel</Text>
+              </View>
+            </PressScaleButton>
+
+            <PressScaleButton onPress={handleSave} style={{ flex: 2 }}>
+              <View style={styles.btnPrimary}>
+                <Text style={styles.btnPrimaryText}>Save Expense</Text>
+              </View>
+            </PressScaleButton>
           </View>
         </Animated.View>
-      </View>
+      </Animated.View>
     </Modal>
   );
 }
 
 // ── Main BudgetTracker ────────────────────────────────────────────
-
 export default function BudgetTracker() {
+  const { width } = useWindowDimensions();
+  const isCompact = width < 380;
+  const isWide = width >= 768;
+
   const now = new Date();
   const [month, setMonth] = useState(now.getMonth() + 1);
   const [year] = useState(now.getFullYear());
@@ -295,22 +498,28 @@ export default function BudgetTracker() {
   const [saving, setSaving] = useState(false);
   const [ocrLoading, setOcrLoading] = useState(false);
   const [prefill, setPrefill] = useState(null);
+  const [addMenuVisible, setAddMenuVisible] = useState(false);
 
   // ── Load summary ──────────────────────────────────────────────
-  const loadSummary = useCallback(async (showLoader = true) => {
-    if (showLoader) setLoading(true);
-    try {
-      const res = await getMonthSummary({ month, year });
-      setSummary(res.data);
-    } catch (err) {
-      Alert.alert("Error", err.message || "Failed to load budget summary.");
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, [month, year]);
+  const loadSummary = useCallback(
+    async (showLoader = true) => {
+      if (showLoader) setLoading(true);
+      try {
+        const res = await getMonthSummary({ month, year });
+        setSummary(res.data);
+      } catch (err) {
+        showAlert("Error", err.message || "Failed to load budget summary.");
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [month, year]
+  );
 
-  useEffect(() => { loadSummary(); }, [month]);
+  useEffect(() => {
+    loadSummary();
+  }, [loadSummary]);
 
   // ── Open add modal ────────────────────────────────────────────
   const openModal = (cat = "Food") => {
@@ -318,66 +527,83 @@ export default function BudgetTracker() {
     setScanning(false);
     setModalVisible(true);
   };
+
   const processReceiptImage = async (base64) => {
-  setOcrLoading(true);
-  try {
-    const res = await scanReceipt(base64);
-    setPrefill({
-      amount: res.data.amount ? String(res.data.amount) : "",
-      description: res.data.description || "",
-      category: res.data.category || "Food",
-    });
-    setDefaultCategory(res.data.category || "Food");
-    setScanning(true);
-    setModalVisible(true);
-  } catch (err) {
-    Alert.alert(
-      "Couldn't read receipt",
-      err.message || "Please enter the expense manually.",
-      [{ text: "Enter Manually", onPress: () => { setPrefill(null); setScanning(false); openModal(); } }]
-    );
-  } finally {
-    setOcrLoading(false);
-  }
-};
+    setOcrLoading(true);
+    try {
+      const res = await scanReceipt(base64);
+      setPrefill({
+        amount: res.data.amount ? String(res.data.amount) : "",
+        description: res.data.description || "",
+        category: res.data.category || "Food",
+      });
+      setDefaultCategory(res.data.category || "Food");
+      setScanning(true);
+      setModalVisible(true);
+    } catch (err) {
+      showAlert(
+        "Receipt Unreadable",
+        err.message || "Could not extract details. Enter the expense manually.",
+        [
+          {
+            text: "Enter Manually",
+            onPress: () => {
+              setPrefill(null);
+              setScanning(false);
+              openModal();
+            },
+          },
+        ]
+      );
+    } finally {
+      setOcrLoading(false);
+    }
+  };
 
   // ── Camera scan ───────────────────────────────────────────────
- 
   const handleScan = async () => {
-  const { status } = await ImagePicker.requestCameraPermissionsAsync();
-  if (status !== "granted") {
-    Alert.alert("Permission needed", "Camera access is required to scan receipts.");
-    return;
-  }
+    if (Platform.OS !== "web") {
+      const { status } = await ImagePicker.requestCameraPermissionsAsync();
+      if (status !== "granted") {
+        showAlert(
+          "Permission Needed",
+          "Camera access is required to scan receipts."
+        );
+        return;
+      }
+    }
+    const result = await ImagePicker.launchCameraAsync({
+      mediaTypes: IMAGE_TYPES,
+      quality: 0.8,
+      base64: true,
+    });
+    if (result.canceled) return;
+    const b64 = getBase64(result.assets[0]);
+    if (!b64)
+      return showAlert("Error", "Could not read the image. Please try again.");
+    await processReceiptImage(b64);
+  };
 
-  const result = await ImagePicker.launchCameraAsync({
-    mediaTypes: ImagePicker.MediaTypeOptions.Images,
-    quality: 0.8,
-    base64: true,
-  });
-
-  if (result.canceled) return;
-
-  await processReceiptImage(result.assets[0].base64);
-};
   // ── Gallery pick ──────────────────────────────────────────────
- const handleGallery = async () => {
-  const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-  if (status !== "granted") {
-    Alert.alert("Permission needed", "Gallery access is required.");
-    return;
-  }
-
-  const result = await ImagePicker.launchImageLibraryAsync({
-    mediaTypes: ImagePicker.MediaTypeOptions.Images,
-    quality: 0.8,
-    base64: true,
-  });
-
-  if (result.canceled) return;
-
-  await processReceiptImage(result.assets[0].base64);
-};
+  const handleGallery = async () => {
+    if (Platform.OS !== "web") {
+      const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (status !== "granted") {
+        showAlert("Permission Needed", "Gallery access is required.");
+        return;
+      }
+    }
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: IMAGE_TYPES,
+      quality: 0.8,
+      base64: true,
+    });
+    if (result.canceled) return;
+    const b64 = getBase64(result.assets[0]);
+    if (!b64)
+      return showAlert("Error", "Could not read the image. Please try again.");
+    await processReceiptImage(b64);
+  };
 
   // ── Save expense ──────────────────────────────────────────────
   const handleSaveExpense = async ({ amount, category, description }) => {
@@ -392,479 +618,947 @@ export default function BudgetTracker() {
         date: new Date().toISOString(),
       });
 
-      // Trigger local notifications from server response
       if (res.notifications && res.notifications.length > 0) {
         for (const notif of res.notifications) {
           if (notif.type === "exceeded" || notif.type === "overall_exceeded") {
-            await sendLocalNotification(
-              "🚨 Budget Exceeded!",
-              notif.message
-            );
-          } else if (notif.type === "warning" || notif.type === "overall_warning") {
-            await sendLocalNotification(
-              "⚠️ Budget Warning",
-              notif.message
-            );
+            await sendLocalNotification("Budget Limit Exceeded", notif.message);
+          } else if (
+            notif.type === "warning" ||
+            notif.type === "overall_warning"
+          ) {
+            await sendLocalNotification("Budget Warning", notif.message);
           }
         }
       }
 
       await loadSummary(false);
     } catch (err) {
-      Alert.alert("Error", err.message || "Failed to save expense.");
+      showAlert("Error", err.message || "Failed to save expense.");
     } finally {
       setSaving(false);
       setScanning(false);
+      setPrefill(null);
     }
   };
 
-  // ── Overall status color ──────────────────────────────────────
+  // ── Overall status palette ────────────────────────────────────
+  const overallStatus = summary?.overall?.status;
   const overallColor =
-    summary?.overall?.status === "exceeded" ? C.red :
-    summary?.overall?.status === "warning"  ? C.amber : C.green;
+    overallStatus === "exceeded"
+      ? C.danger
+      : overallStatus === "warning"
+      ? C.warning
+      : C.success;
+  const overallSoftBg =
+    overallStatus === "exceeded"
+      ? C.dangerBg
+      : overallStatus === "warning"
+      ? C.warningBg
+      : C.successBg;
+  const overallBorderColor =
+    overallStatus === "exceeded"
+      ? C.dangerBorder
+      : overallStatus === "warning"
+      ? C.warningBorder
+      : C.successBorder;
 
-  // ── Render ────────────────────────────────────────────────────
   return (
-    <View style={styles.root}>
-      <StatusBar barStyle="light-content" backgroundColor={C.bg} />
+    <SafeAreaView style={styles.safeArea}>
+      <StatusBar barStyle="dark-content" backgroundColor={C.surface} />
 
-      {/* Header */}
-      <View style={styles.header}>
-        <View>
-          <Text style={styles.headerTitle}>Budget Tracker</Text>
-          <Text style={styles.headerSub}>
-            {MONTHS[month - 1]} {year}
-          </Text>
+      {/* Top Navigation & Month Selector */}
+      <View style={styles.topBar}>
+        <View style={[styles.container, isWide && styles.containerWide]}>
+          <View style={styles.headerRow}>
+            <View>
+              <Text style={styles.headerTitle}>Expense Tracker</Text>
+              <Text style={styles.headerMeta}>
+                {MONTHS[month - 1]} {year}
+              </Text>
+            </View>
+
+            <PressScaleButton
+              onPress={() => setAddMenuVisible(true)}
+              pressScale={0.95}
+            >
+              <View style={styles.headerAddBtn}>
+                <Text style={styles.headerAddText}>+ Add Expense</Text>
+              </View>
+            </PressScaleButton>
+          </View>
+
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.monthRow}
+          >
+            {MONTHS.map((m, i) => {
+              const active = month === i + 1;
+              return (
+                <TouchableOpacity
+                  key={m}
+                  onPress={() => setMonth(i + 1)}
+                  activeOpacity={0.75}
+                  style={[styles.monthPill, active && styles.monthPillActive]}
+                >
+                  <Text
+                    style={[
+                      styles.monthPillText,
+                      active && styles.monthPillTextActive,
+                    ]}
+                  >
+                    {m.slice(0, 3)}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
         </View>
-        <TouchableOpacity
-          style={styles.scanBtn}
-          onPress={() =>
-            Alert.alert("Add Expense", "How do you want to add?", [
-              { text: "📷 Scan Receipt", onPress: handleScan },
-              { text: "🖼 From Gallery", onPress: handleGallery },
-              { text: "✏️ Manual Entry", onPress: () => openModal() },
-              { text: "Cancel", style: "cancel" },
-            ])
-          }
-        >
-          <Text style={styles.scanBtnText}>+ Add</Text>
-        </TouchableOpacity>
       </View>
 
-      {/* Month selector */}
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.monthRow}
-      >
-        {MONTHS.map((m, i) => (
-          <TouchableOpacity
-            key={m}
-            onPress={() => setMonth(i + 1)}
-            style={[
-              styles.monthPill,
-              month === i + 1 && styles.monthPillActive,
-            ]}
-          >
-            <Text
-              style={[
-                styles.monthPillText,
-                month === i + 1 && styles.monthPillTextActive,
-              ]}
-            >
-              {m.slice(0, 3)}
-            </Text>
-          </TouchableOpacity>
-        ))}
-      </ScrollView>
-
+      {/* Body Content */}
       {loading ? (
-        <View style={styles.loaderWrap}>
-          <ActivityIndicator size="large" color={C.accent} />
-          <Text style={styles.loaderText}>Loading your budget...</Text>
+        <View style={styles.centerState}>
+          <ActivityIndicator size="large" color={C.primary} />
+          <Text style={styles.stateText}>Loading monthly summary...</Text>
         </View>
       ) : !summary ? (
-        <View style={styles.emptyWrap}>
-          <Text style={styles.emptyIcon}>📋</Text>
-          <Text style={styles.emptyTitle}>No budget plan found</Text>
-          <Text style={styles.emptyDesc}>
-            Create a budget plan in Budget Maker first, then come back to track your spending.
-          </Text>
+        <View style={styles.centerState}>
+          <View style={[styles.card, isWide && styles.containerWide, styles.emptyCard]}>
+            <Text style={styles.emptyTitle}>No Budget Plan Found</Text>
+            <Text style={styles.emptyDesc}>
+              Create a budget plan for {MONTHS[month - 1]} in Budget Planner
+              first, then return here to track spending.
+            </Text>
+          </View>
         </View>
       ) : (
         <ScrollView
-          contentContainerStyle={styles.scrollContent}
+          style={styles.flex1}
+          contentContainerStyle={[
+            styles.scrollContent,
+            isWide && styles.scrollContentWide,
+          ]}
           showsVerticalScrollIndicator={false}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
-              onRefresh={() => { setRefreshing(true); loadSummary(false); }}
-              tintColor={C.accent}
+              onRefresh={() => {
+                setRefreshing(true);
+                loadSummary(false);
+              }}
+              tintColor={C.primary}
             />
           }
         >
-          {/* Overall card */}
-          <View
-            style={[
-              styles.overallCard,
-              { borderColor: overallColor + "60" },
-            ]}
-          >
-            <View style={styles.overallTop}>
-              <View>
-                <Text style={styles.overallLabel}>Total spent this month</Text>
-                <Text style={[styles.overallAmt, { color: overallColor }]}>
-                  ₹{summary.overall.totalSpent.toLocaleString("en-IN")}
-                </Text>
-                <Text style={styles.overallSub}>
-                  of ₹{summary.overall.totalIncome.toLocaleString("en-IN")} income
-                </Text>
-              </View>
-              <View style={styles.overallPctWrap}>
-                <Text style={[styles.overallPct, { color: overallColor }]}>
-                  {summary.overall.pct}%
-                </Text>
-                <Text style={styles.overallPctSub}>used</Text>
-              </View>
-            </View>
-
-            <ProgressBar pct={summary.overall.pct} color={overallColor} height={8} />
-
-            <View style={styles.overallFooter}>
-              <Text style={styles.overallRemLabel}>Remaining</Text>
-              <Text style={[styles.overallRemAmt, { color: overallColor }]}>
-                ₹{summary.overall.remaining.toLocaleString("en-IN")}
-              </Text>
-            </View>
-          </View>
-
-          {/* Status summary pills */}
-          <View style={styles.statusRow}>
-            {["exceeded", "warning", "safe"].map((s) => {
-              const count = summary.categories.filter((c) => c.status === s || (s === "safe" && (c.status === "safe" || c.status === "moderate"))).length;
-              const color = s === "exceeded" ? C.red : s === "warning" ? C.amber : C.green;
-              const bg = s === "exceeded" ? C.redSoft : s === "warning" ? C.amberSoft : C.greenSoft;
-              const label = s === "exceeded" ? "Exceeded" : s === "warning" ? "Warning" : "On track";
-              return (
-                <View key={s} style={[styles.statusSummaryPill, { backgroundColor: bg, borderColor: color + "40" }]}>
-                  <Text style={[styles.statusSummaryCount, { color }]}>{count}</Text>
-                  <Text style={[styles.statusSummaryLabel, { color }]}>{label}</Text>
+          <View style={[styles.container, isWide && styles.containerWide]}>
+            {/* Overall Spending Card */}
+            <View
+              style={[
+                styles.card,
+                isCompact && { padding: 18 },
+                { borderColor: overallBorderColor },
+              ]}
+            >
+              <View style={styles.overallTop}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.overallLabel}>Total Spent</Text>
+                  <Text style={[styles.overallAmt, { color: overallColor }]}>
+                    ₹{Number(summary.overall.totalSpent || 0).toLocaleString("en-IN")}
+                  </Text>
+                  <Text style={styles.overallSub}>
+                    of ₹
+                    {Number(summary.overall.totalIncome || 0).toLocaleString("en-IN")}{" "}
+                    total budget
+                  </Text>
                 </View>
-              );
-            })}
-          </View>
 
-          {/* Category cards */}
-          <Text style={styles.sectionTitle}>Category breakdown</Text>
-          {summary.categories
-            .sort((a, b) => b.pct - a.pct)
-            .map((cat) => (
-              <CategoryCard
-                key={cat.category}
-                data={cat}
-                onAddPress={openModal}
+                <View
+                  style={[
+                    styles.pctPillBox,
+                    {
+                      backgroundColor: overallSoftBg,
+                      borderColor: overallBorderColor,
+                    },
+                  ]}
+                >
+                  <Text style={[styles.overallPct, { color: overallColor }]}>
+                    {summary.overall.pct}%
+                  </Text>
+                  <Text style={styles.overallPctSub}>used</Text>
+                </View>
+              </View>
+
+              <ProgressBar
+                pct={summary.overall.pct}
+                color={overallColor}
+                height={8}
               />
-            ))}
 
-          {saving && (
-            <View style={styles.savingBanner}>
-              <ActivityIndicator color={C.accent} size="small" />
-              <Text style={styles.savingText}>Saving expense...</Text>
+              <View style={styles.overallFooter}>
+                <Text style={styles.overallRemLabel}>Remaining Balance</Text>
+                <Text style={[styles.overallRemAmt, { color: overallColor }]}>
+                  ₹{Number(summary.overall.remaining || 0).toLocaleString("en-IN")}
+                </Text>
+              </View>
             </View>
-          )}
+
+            {/* Status Summary Strip */}
+            <View
+              style={[
+                styles.metricsGrid,
+                isCompact && { flexDirection: "column" },
+              ]}
+            >
+              {[
+                {
+                  key: "exceeded",
+                  label: "Exceeded",
+                  color: C.danger,
+                  bg: C.dangerBg,
+                  border: C.dangerBorder,
+                  count: summary.categories.filter((c) => c.status === "exceeded")
+                    .length,
+                },
+                {
+                  key: "warning",
+                  label: "Warning",
+                  color: C.warning,
+                  bg: C.warningBg,
+                  border: C.warningBorder,
+                  count: summary.categories.filter((c) => c.status === "warning")
+                    .length,
+                },
+                {
+                  key: "safe",
+                  label: "On Track",
+                  color: C.success,
+                  bg: C.successBg,
+                  border: C.successBorder,
+                  count: summary.categories.filter(
+                    (c) => c.status === "safe" || c.status === "moderate"
+                  ).length,
+                },
+              ].map((s) => (
+                <View
+                  key={s.key}
+                  style={[
+                    styles.statusSummaryBox,
+                    { backgroundColor: s.bg, borderColor: s.border },
+                  ]}
+                >
+                  <Text style={[styles.statusSummaryCount, { color: s.color }]}>
+                    {s.count}
+                  </Text>
+                  <Text style={[styles.statusSummaryLabel, { color: s.color }]}>
+                    {s.label}
+                  </Text>
+                </View>
+              ))}
+            </View>
+
+            {/* Category Cards */}
+            <Text style={styles.sectionHeader}>Categories</Text>
+            {[...summary.categories]
+              .sort((a, b) => b.pct - a.pct)
+              .map((cat) => (
+                <CategoryCard
+                  key={cat.category}
+                  data={cat}
+                  onAddPress={openModal}
+                  isCompact={isCompact}
+                />
+              ))}
+
+            {saving && (
+              <View style={styles.savingBanner}>
+                <ActivityIndicator color={C.primary} size="small" />
+                <Text style={styles.savingText}>Saving expense...</Text>
+              </View>
+            )}
+          </View>
         </ScrollView>
       )}
 
-      {/* Add expense modal */}
-      <AddExpenseModal
-      visible={modalVisible}
-      onClose={() => { setModalVisible(false); setScanning(false); setPrefill(null); }}
-      onSave={handleSaveExpense}
-      defaultCategory={defaultCategory}
-      scanning={scanning}
-      prefill={prefill}
-    />
-    {ocrLoading && (
-          <View style={styles.ocrOverlay}>
-            <ActivityIndicator size="large" color={C.accent} />
-            <Text style={styles.ocrOverlayText}>Reading receipt...</Text>
+      {/* Add Method Action Sheet Modal */}
+      <Modal
+        transparent
+        animationType="fade"
+        visible={addMenuVisible}
+        onRequestClose={() => setAddMenuVisible(false)}
+      >
+        <TouchableOpacity
+          style={styles.modalOverlay}
+          activeOpacity={1}
+          onPress={() => setAddMenuVisible(false)}
+        >
+          <View style={[styles.menuSheet, isWide && styles.modalSheetWide]}>
+            <View style={styles.modalHandle} />
+            <Text style={styles.modalTitle}>Add Expense</Text>
+            <Text style={styles.menuSub}>
+              Choose how you would like to record this expense.
+            </Text>
+
+            {[
+              { label: "Scan Receipt with Camera", fn: handleScan },
+              { label: "Choose Receipt from Gallery", fn: handleGallery },
+              { label: "Enter Manually", fn: () => openModal() },
+            ].map((o, idx, arr) => (
+              <TouchableOpacity
+                key={o.label}
+                style={[
+                  styles.menuItem,
+                  idx === arr.length - 1 && { borderBottomWidth: 0 },
+                ]}
+                activeOpacity={0.7}
+                onPress={() => {
+                  setAddMenuVisible(false);
+                  if (Platform.OS === "web") o.fn();
+                  else setTimeout(o.fn, 350);
+                }}
+              >
+                <Text style={styles.menuItemText}>{o.label}</Text>
+                <Text style={styles.menuChevron}>›</Text>
+              </TouchableOpacity>
+            ))}
+
+            <PressScaleButton
+              onPress={() => setAddMenuVisible(false)}
+              style={{ marginTop: 14 }}
+            >
+              <View style={styles.btnSecondary}>
+                <Text style={styles.btnSecondaryText}>Cancel</Text>
+              </View>
+            </PressScaleButton>
           </View>
-        )}
-    </View>
+        </TouchableOpacity>
+      </Modal>
+
+      {/* Add / Edit Expense Modal */}
+      <AddExpenseModal
+        visible={modalVisible}
+        onClose={() => {
+          setModalVisible(false);
+          setScanning(false);
+          setPrefill(null);
+        }}
+        onSave={handleSaveExpense}
+        defaultCategory={defaultCategory}
+        scanning={scanning}
+        prefill={prefill}
+        isWide={isWide}
+      />
+
+      {/* OCR Processing Overlay */}
+      {ocrLoading && (
+        <View style={styles.ocrOverlay}>
+          <View style={styles.ocrCard}>
+            <ActivityIndicator size="large" color={C.primary} />
+            <Text style={styles.ocrTitle}>Reading Receipt</Text>
+            <Text style={styles.ocrSub}>
+              Extracting amount, merchant, and category...
+            </Text>
+          </View>
+        </View>
+      )}
+    </SafeAreaView>
   );
 }
 
-// ── Styles ─────────────────────────────────────────────────────────
+// ── Responsive Editorial Light Styles ─────────────────────────────
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: C.bg },
+  safeArea: {
+    flex: 1,
+    backgroundColor: C.bg,
+  },
+  flex1: {
+    flex: 1,
+  },
+  pressableFill: {
+    width: "100%",
+  },
+  container: {
+    width: "100%",
+    alignSelf: "center",
+  },
+  containerWide: {
+    maxWidth: 680,
+  },
 
-  // Header
-  header: {
-    paddingTop: Platform.OS === "android" ? 48 : 56,
-    paddingHorizontal: 20,
-    paddingBottom: 12,
+  // Top Bar
+  topBar: {
+    backgroundColor: C.surface,
+    borderBottomWidth: 1,
+    borderBottomColor: C.border,
+    paddingTop: Platform.OS === "android" ? 16 : 8,
+  },
+  headerRow: {
     flexDirection: "row",
     justifyContent: "space-between",
-    alignItems: "flex-end",
+    alignItems: "center",
+    paddingHorizontal: 20,
+    paddingBottom: 12,
   },
-  headerTitle: { fontSize: 26, fontWeight: "800", color: C.text, letterSpacing: -0.5 },
-  headerSub: { fontSize: 14, color: C.textSub, marginTop: 2 },
-  scanBtn: {
-    backgroundColor: C.accent,
-    paddingHorizontal: 18,
-    paddingVertical: 10,
-    borderRadius: 20,
+  headerTitle: {
+    fontSize: 20,
+    fontWeight: "700",
+    color: C.text,
+    letterSpacing: -0.4,
   },
-  scanBtnText: { fontSize: 14, fontWeight: "800", color: "#fff" },
-
-  // Month pills
-  monthRow: { paddingHorizontal: 16, paddingVertical: 10, gap: 8 },
-  monthPill: {
+  headerMeta: {
+    fontSize: 13,
+    color: C.textSub,
+    marginTop: 2,
+    fontWeight: "500",
+  },
+  headerAddBtn: {
+    backgroundColor: C.primary,
     paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: 20,
-    backgroundColor: C.card,
+    paddingVertical: 9,
+    borderRadius: 10,
+  },
+  headerAddText: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: "#FFFFFF",
+  },
+
+  // Month Pills
+  monthRow: {
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    gap: 8,
+  },
+  monthPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: C.surface,
     borderWidth: 1,
     borderColor: C.border,
   },
-  monthPillActive: { backgroundColor: C.accentSoft, borderColor: C.accent },
-  monthPillText: { fontSize: 12, color: C.textSub, fontWeight: "600" },
-  monthPillTextActive: { color: C.accent },
-
-  // Loader & empty
-  loaderWrap: { flex: 1, alignItems: "center", justifyContent: "center", gap: 12 },
-  loaderText: { color: C.textSub, fontSize: 14 },
-  emptyWrap: { flex: 1, alignItems: "center", justifyContent: "center", padding: 40 },
-  emptyIcon: { fontSize: 48, marginBottom: 16 },
-  emptyTitle: { fontSize: 18, fontWeight: "800", color: C.text, marginBottom: 8 },
-  emptyDesc: { fontSize: 14, color: C.textSub, textAlign: "center", lineHeight: 22 },
-
-  // Scroll
-  scrollContent: { padding: 20, paddingBottom: 60 },
-
-  // Overall card
-  overallCard: {
-    backgroundColor: C.surface,
-    borderRadius: 20,
-    padding: 20,
-    marginBottom: 16,
-    borderWidth: 1.5,
+  monthPillActive: {
+    backgroundColor: C.primaryLight,
+    borderColor: C.primary,
   },
-  overallTop: { flexDirection: "row", justifyContent: "space-between", marginBottom: 16 },
-  overallLabel: { fontSize: 13, color: C.textSub, fontWeight: "600", marginBottom: 4 },
-  overallAmt: { fontSize: 32, fontWeight: "900", letterSpacing: -1 },
-  overallSub: { fontSize: 12, color: C.textMuted, marginTop: 2 },
-  overallPctWrap: { alignItems: "flex-end", justifyContent: "center" },
-  overallPct: { fontSize: 28, fontWeight: "900" },
-  overallPctSub: { fontSize: 11, color: C.textMuted },
+  monthPillText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: C.textSub,
+  },
+  monthPillTextActive: {
+    color: C.primary,
+  },
+
+  // Empty & Loading
+  centerState: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    padding: 24,
+    gap: 12,
+  },
+  stateText: {
+    color: C.textSub,
+    fontSize: 14,
+    fontWeight: "500",
+  },
+  emptyCard: {
+    alignItems: "center",
+    textAlign: "center",
+  },
+  emptyTitle: {
+    fontSize: 18,
+    fontWeight: "700",
+    color: C.text,
+    marginBottom: 8,
+  },
+  emptyDesc: {
+    fontSize: 14,
+    color: C.textSub,
+    textAlign: "center",
+    lineHeight: 20,
+  },
+
+  // Scroll Area
+  scrollContent: {
+    padding: 16,
+    paddingBottom: 40,
+  },
+  scrollContentWide: {
+    paddingVertical: 28,
+    paddingHorizontal: 20,
+  },
+
+  // Card Surface
+  card: {
+    backgroundColor: C.surface,
+    borderRadius: 16,
+    padding: 20,
+    marginBottom: 14,
+    borderWidth: 1,
+    borderColor: C.border,
+    ...Platform.select({
+      ios: {
+        shadowColor: "#0F172A",
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.04,
+        shadowRadius: 8,
+      },
+      android: {
+        elevation: 1,
+      },
+      web: {
+        boxShadow: "0 1px 3px rgba(15, 23, 42, 0.04)",
+      },
+    }),
+  },
+
+  // Overall Card
+  overallTop: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "flex-start",
+    marginBottom: 16,
+    gap: 12,
+  },
+  overallLabel: {
+    fontSize: 13,
+    color: C.textSub,
+    fontWeight: "600",
+    marginBottom: 4,
+  },
+  overallAmt: {
+    fontSize: 28,
+    fontWeight: "700",
+    letterSpacing: -0.6,
+    fontVariant: ["tabular-nums"],
+  },
+  overallSub: {
+    fontSize: 12,
+    color: C.textMuted,
+    marginTop: 3,
+    fontVariant: ["tabular-nums"],
+  },
+  pctPillBox: {
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: "center",
+  },
+  overallPct: {
+    fontSize: 20,
+    fontWeight: "700",
+    fontVariant: ["tabular-nums"],
+  },
+  overallPctSub: {
+    fontSize: 11,
+    color: C.textSub,
+    fontWeight: "500",
+  },
   overallFooter: {
     flexDirection: "row",
     justifyContent: "space-between",
+    alignItems: "center",
     marginTop: 12,
   },
-  overallRemLabel: { fontSize: 13, color: C.textSub },
-  overallRemAmt: { fontSize: 14, fontWeight: "800" },
+  overallRemLabel: {
+    fontSize: 13,
+    color: C.textSub,
+    fontWeight: "500",
+  },
+  overallRemAmt: {
+    fontSize: 15,
+    fontWeight: "700",
+    fontVariant: ["tabular-nums"],
+  },
 
-  // Progress bar
+  // Progress Bar
   progressBg: {
-    backgroundColor: C.border,
+    backgroundColor: C.surfaceMuted,
     borderRadius: 4,
     overflow: "hidden",
     width: "100%",
   },
-  progressFill: { borderRadius: 4 },
+  progressFill: {
+    borderRadius: 4,
+  },
 
-  // Status row
-  statusRow: {
+  // Status Summary Grid
+  metricsGrid: {
     flexDirection: "row",
     gap: 10,
     marginBottom: 20,
   },
-  statusSummaryPill: {
+  statusSummaryBox: {
     flex: 1,
     borderRadius: 12,
-    padding: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 10,
     alignItems: "center",
     borderWidth: 1,
   },
-  statusSummaryCount: { fontSize: 22, fontWeight: "900" },
-  statusSummaryLabel: { fontSize: 11, fontWeight: "600", marginTop: 2 },
-
-  // Section title
-  sectionTitle: {
-    fontSize: 13,
+  statusSummaryCount: {
+    fontSize: 20,
     fontWeight: "700",
-    color: C.textSub,
-    textTransform: "uppercase",
-    letterSpacing: 0.6,
+    fontVariant: ["tabular-nums"],
+  },
+  statusSummaryLabel: {
+    fontSize: 12,
+    fontWeight: "600",
+    marginTop: 2,
+  },
+
+  // Section Header
+  sectionHeader: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: C.text,
     marginBottom: 12,
   },
 
-  // Category card
-  catCard: {
-    backgroundColor: C.card,
-    borderRadius: 16,
-    padding: 16,
-    marginBottom: 12,
-    borderWidth: 1,
-    borderColor: C.border,
-  },
+  // Category Card
   catHeader: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    marginBottom: 12,
+    marginBottom: 14,
+    gap: 8,
   },
-  catLeft: { flexDirection: "row", alignItems: "center", gap: 12 },
-  catIconWrap: {
+  catLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    flex: 1,
+  },
+  catBadge: {
     width: 40,
     height: 40,
-    borderRadius: 12,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  catIcon: { fontSize: 20 },
-  catName: { fontSize: 15, fontWeight: "700", color: C.text },
-  catCount: { fontSize: 11, color: C.textMuted, marginTop: 1 },
-  catRight: { flexDirection: "row", alignItems: "center", gap: 8 },
-  statusPill: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
     borderRadius: 10,
-  },
-  statusText: { fontSize: 11, fontWeight: "700" },
-  addBtn: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    backgroundColor: C.accentSoft,
+    borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
-    borderWidth: 1,
-    borderColor: C.accent,
   },
-  addBtnText: { fontSize: 18, color: C.accent, fontWeight: "700", lineHeight: 22 },
+  catBadgeText: {
+    fontSize: 11,
+    fontWeight: "700",
+    letterSpacing: 0.4,
+  },
+  catName: {
+    fontSize: 15,
+    fontWeight: "700",
+    color: C.text,
+  },
+  catCount: {
+    fontSize: 12,
+    color: C.textMuted,
+    marginTop: 1,
+  },
+  catRight: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  statusPill: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  statusText: {
+    fontSize: 11,
+    fontWeight: "700",
+  },
+  addCircleBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 8,
+    backgroundColor: C.primaryLight,
+    borderWidth: 1,
+    borderColor: C.primaryBorder,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  addCircleBtnText: {
+    fontSize: 18,
+    color: C.primary,
+    fontWeight: "600",
+    lineHeight: 20,
+  },
   catFooter: {
     flexDirection: "row",
     justifyContent: "space-between",
-    marginTop: 10,
+    alignItems: "flex-end",
+    marginTop: 12,
   },
-  catSpentLabel: { fontSize: 11, color: C.textMuted, marginBottom: 2 },
-  catSpentAmt: { fontSize: 16, fontWeight: "800" },
-  catPctLabel: { fontSize: 15, fontWeight: "800", color: C.text },
-  catPctSub: { fontSize: 10, color: C.textMuted },
-  catLimitAmt: { fontSize: 14, fontWeight: "600", color: C.textSub },
-  catRemain: {
+  catMetaLabel: {
     fontSize: 11,
-    color: C.green,
-    marginTop: 6,
+    color: C.textMuted,
+    fontWeight: "500",
+    marginBottom: 2,
+  },
+  catSpentAmt: {
+    fontSize: 15,
+    fontWeight: "700",
+    color: C.text,
+    fontVariant: ["tabular-nums"],
+  },
+  catPctValue: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: C.text,
+    fontVariant: ["tabular-nums"],
+  },
+  catLimitAmt: {
+    fontSize: 14,
     fontWeight: "600",
+    color: C.textSub,
+    fontVariant: ["tabular-nums"],
+  },
+  catDelta: {
+    fontSize: 12,
+    marginTop: 8,
+    fontWeight: "600",
+    fontVariant: ["tabular-nums"],
   },
 
-  // Saving banner
+  // Saving Banner
   savingBanner: {
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
-    backgroundColor: C.accentSoft,
+    backgroundColor: C.primaryLight,
     borderRadius: 12,
     padding: 14,
-    marginTop: 8,
+    marginTop: 4,
     borderWidth: 1,
-    borderColor: C.accent,
+    borderColor: C.primaryBorder,
   },
-  savingText: { color: C.accent, fontSize: 14, fontWeight: "600" },
+  savingText: {
+    color: C.primary,
+    fontSize: 14,
+    fontWeight: "600",
+  },
 
-  // Modal
+  // Modals & Sheets
   modalOverlay: {
     flex: 1,
-    backgroundColor: "rgba(0,0,0,0.7)",
+    backgroundColor: "rgba(15, 23, 42, 0.45)",
     justifyContent: "flex-end",
   },
   modalSheet: {
     backgroundColor: C.surface,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
     padding: 24,
-    paddingBottom: Platform.OS === "ios" ? 40 : 24,
-    borderWidth: 1,
+    paddingBottom: Platform.OS === "ios" ? 36 : 24,
+    borderTopWidth: 1,
     borderColor: C.border,
   },
+  modalSheetWide: {
+    width: "100%",
+    maxWidth: 560,
+    alignSelf: "center",
+    borderRadius: 20,
+    marginBottom: 32,
+    borderWidth: 1,
+  },
   modalHandle: {
-    width: 40,
+    width: 36,
     height: 4,
     backgroundColor: C.border,
     borderRadius: 2,
     alignSelf: "center",
-    marginBottom: 20,
+    marginBottom: 16,
+  },
+  modalHeaderRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: 18,
   },
   modalTitle: {
-    fontSize: 20,
-    fontWeight: "800",
+    fontSize: 19,
+    fontWeight: "700",
     color: C.text,
-    marginBottom: 20,
+    letterSpacing: -0.3,
   },
-  modalFieldWrap: { marginBottom: 16 },
-  modalLabel: {
+  scannedBadge: {
+    backgroundColor: C.primaryLight,
+    borderColor: C.primaryBorder,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 8,
+  },
+  scannedBadgeText: {
     fontSize: 11,
     fontWeight: "700",
-    color: C.textSub,
-    letterSpacing: 0.6,
-    marginBottom: 8,
-    textTransform: "uppercase",
+    color: C.primary,
   },
-  modalInputWrap: {
+
+  // Form Controls inside Modal
+  fieldWrap: {
+    marginBottom: 16,
+  },
+  fieldLabel: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: C.text,
+    marginBottom: 6,
+  },
+  inputWrap: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: C.card,
-    borderRadius: 12,
-    borderWidth: 1.5,
-    borderColor: C.border,
-    paddingHorizontal: 14,
-    height: 52,
-  },
-  modalPrefix: { fontSize: 18, color: C.textSub, marginRight: 6, fontWeight: "700" },
-  modalInput: { flex: 1, fontSize: 20, color: C.text, fontWeight: "700" },
-  catScroll: { marginBottom: 16 },
-  catPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 20,
-    backgroundColor: C.card,
+    backgroundColor: C.surface,
     borderWidth: 1,
     borderColor: C.border,
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    height: 50,
+  },
+  inputWrapFocused: {
+    borderColor: C.borderFocus,
+    borderWidth: 1.5,
+  },
+  prefix: {
+    fontSize: 16,
+    fontWeight: "600",
+    color: C.textSub,
     marginRight: 8,
   },
-  catPillIcon: { fontSize: 14 },
-  catPillText: { fontSize: 13, color: C.textSub, fontWeight: "600" },
-  modalActions: { flexDirection: "row", gap: 12, marginTop: 8 },
-  modalCancel: {
+  input: {
     flex: 1,
-    backgroundColor: C.card,
-    borderRadius: 14,
-    paddingVertical: 15,
+    fontSize: 18,
+    fontWeight: "700",
+    color: C.text,
+    fontVariant: ["tabular-nums"],
+    ...(Platform.OS === "web" ? { outlineStyle: "none" } : {}),
+  },
+  catChipRow: {
+    paddingBottom: 14,
+    gap: 8,
+  },
+  catChip: {
+    flexDirection: "row",
     alignItems: "center",
+    gap: 7,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+    backgroundColor: C.surface,
     borderWidth: 1,
     borderColor: C.border,
   },
-  modalCancelText: { fontSize: 15, fontWeight: "700", color: C.textSub },
-  modalSave: {
-    flex: 2,
-    backgroundColor: C.accent,
-    borderRadius: 14,
-    paddingVertical: 15,
-    alignItems: "center",
+  miniDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
   },
-  modalSaveText: { fontSize: 15, fontWeight: "800", color: "#fff" },
+  catChipText: {
+    fontSize: 13,
+    fontWeight: "500",
+    color: C.textSub,
+  },
+
+  // Action Sheet Menu
+  menuSheet: {
+    backgroundColor: C.surface,
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    padding: 24,
+    paddingBottom: Platform.OS === "ios" ? 36 : 24,
+    borderTopWidth: 1,
+    borderColor: C.border,
+  },
+  menuSub: {
+    fontSize: 13,
+    color: C.textSub,
+    marginTop: -12,
+    marginBottom: 16,
+  },
+  menuItem: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    paddingVertical: 15,
+    borderBottomWidth: 1,
+    borderBottomColor: C.border,
+  },
+  menuItemText: {
+    fontSize: 15,
+    fontWeight: "600",
+    color: C.text,
+  },
+  menuChevron: {
+    fontSize: 20,
+    color: C.textMuted,
+    fontWeight: "400",
+  },
+
+  // Buttons
+  modalActions: {
+    flexDirection: "row",
+    gap: 12,
+    marginTop: 6,
+  },
+  btnSecondary: {
+    height: 48,
+    borderRadius: 10,
+    backgroundColor: C.surface,
+    borderWidth: 1,
+    borderColor: C.border,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  btnSecondaryText: {
+    fontSize: 15,
+    fontWeight: "600",
+    color: C.text,
+  },
+  btnPrimary: {
+    height: 48,
+    borderRadius: 10,
+    backgroundColor: C.primary,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  btnPrimaryText: {
+    fontSize: 15,
+    fontWeight: "600",
+    color: "#FFFFFF",
+  },
+
+  // OCR Overlay
   ocrOverlay: {
-  ...StyleSheet.absoluteFillObject,
-  backgroundColor: "rgba(13,15,20,0.85)",
-  alignItems: "center",
-  justifyContent: "center",
-  gap: 12,
-},
-ocrOverlayText: { color: C.text, fontSize: 14, fontWeight: "600" },
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: "rgba(15, 23, 42, 0.45)",
+    alignItems: "center",
+    justifyContent: "center",
+    padding: 24,
+  },
+  ocrCard: {
+    backgroundColor: C.surface,
+    borderRadius: 16,
+    padding: 24,
+    width: "100%",
+    maxWidth: 320,
+    alignItems: "center",
+    borderWidth: 1,
+    borderColor: C.border,
+    gap: 8,
+  },
+  ocrTitle: {
+    fontSize: 16,
+    fontWeight: "700",
+    color: C.text,
+    marginTop: 4,
+  },
+  ocrSub: {
+    fontSize: 13,
+    color: C.textSub,
+    textAlign: "center",
+    lineHeight: 18,
+  },
 });

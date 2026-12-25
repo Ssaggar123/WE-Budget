@@ -13,7 +13,7 @@
     "@react-native-community/slider": "^5.1.2",
     "@react-native-picker/picker": "^2.11.4",
     "axios": "^1.18.1",
-    "expo": "^57.0.1",
+    "expo": "^58.0.0",
     "expo-print": "^55.0.9",
     "expo-sharing": "^14.0.8",
     "install": "^0.13.0",

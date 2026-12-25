@@ -1,0 +1,22 @@
+# TEST 1: Login form validation and server-side rejection
+appId: host.exp.exponent
+---
+- runFlow: subflows/launch_app.yaml
+
+# 1. Submitting an empty form shows a client-side error
+- tapOn: "Sign In"
+- assertVisible: ".*Email and password are required.*"
+- takeScreenshot: 01_empty_login_error
+
+# 2. A well-formed but unknown account is rejected by the API
+#    (needs the backend running)
+- tapOn: "you@example.com"
+- inputText: "nobody@example.com"
+- tapOn: "Min. 6 characters"
+- inputText: "123456"
+- hideKeyboard
+- tapOn: "Sign In"
+- extendedWaitUntil:
+    visible: ".*Invalid email or password.*"
+    timeout: 15000
+- takeScreenshot: 01_invalid_credentials_error

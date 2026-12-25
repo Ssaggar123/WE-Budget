@@ -1,0 +1,87 @@
+# TEST 2: Register -> fill every Budget Maker step -> save to backend
+# Needs: backend running, phone able to reach it.
+appId: host.exp.exponent
+---
+- runFlow: subflows/register_and_open_maker.yaml
+
+# ---------- Step 0: Income ----------
+- tapOn: "50,000"
+- inputText: "50000"
+- assertVisible: "Total monthly income"
+- tapOn:
+    id: "btn-next"
+
+# ---------- Step 1: Housing ----------
+- assertVisible: "Step 2 of 7"
+- takeScreenshot: 02_housing_step
+- assertVisible: "Housing costs"
+- tapOn: "15,000"
+- inputText: "15000"
+- hideKeyboard
+- tapOn: "3,000"
+- inputText: "3000"
+- assertVisible: "Housing total"
+- tapOn:
+    id: "btn-next"
+
+# ---------- Step 2: Transport ----------
+- tapOn: "3,000"
+- inputText: "3000"
+- tapOn:
+    id: "btn-next"
+
+# ---------- Step 3: Food ----------
+- assertVisible: "Food & dining"
+- tapOn: "6,000"
+- inputText: "6000"
+- hideKeyboard
+- tapOn: "2,000"
+- inputText: "2000"
+- tapOn:
+    id: "btn-next"
+
+# ---------- Step 4: Health ----------
+- tapOn: "1,500"
+- inputText: "1500"
+- hideKeyboard
+- tapOn: "500"
+- inputText: "500"
+- tapOn:
+    id: "btn-next"
+
+# ---------- Step 5: Savings, entertainment, misc ----------
+- assertVisible: "Savings & investments"
+- scrollUntilVisible:
+    element: "2,000"
+- tapOn: "2,000"
+- inputText: "2000"
+- hideKeyboard
+- scrollUntilVisible:
+    element: "1,500"
+- tapOn: "1,500"
+- inputText: "1500"
+- takeScreenshot: 02_savings_step
+# The button stays visible above the keyboard (regression check for the footer fix)
+- tapOn:
+    id: "btn-next"
+
+# ---------- Step 6: Summary and save ----------
+- assertVisible: "Your budget plan"
+- assertVisible: "Total allocated"
+- takeScreenshot: 02_summary
+- scrollUntilVisible:
+    element: "Save Budget Plan"
+- tapOn:
+    id: "btn-save"
+- extendedWaitUntil:
+    visible: "Saved!"
+    timeout: 20000
+- assertVisible: ".*saved successfully.*"
+- takeScreenshot: 02_saved_confirmation
+
+# The alert's "View Tracker" button switches to the Tracker tab (onSaved)
+- tapOn: "View Tracker"
+- extendedWaitUntil:
+    visible: "Budget Tracker"
+    timeout: 15000
+- takeScreenshot: 02_tracker_after_save

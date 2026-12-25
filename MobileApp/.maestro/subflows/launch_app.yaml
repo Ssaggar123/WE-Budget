@@ -1,0 +1,11 @@
+# Reusable: opens the WE-Budget project inside Expo Go with a clean state.
+# Needs the env var EXPO_URL, e.g. exp://192.168.1.102:8081
+appId: host.exp.exponent
+---
+- launchApp:
+    clearState: true
+- openLink: ${EXPO_URL}
+# First bundle on a low-spec laptop can be slow, so wait generously.
+- extendedWaitUntil:
+    visible: "WE-Budget"
+    timeout: 120000

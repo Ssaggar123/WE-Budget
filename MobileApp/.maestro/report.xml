@@ -1,0 +1,11 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<testsuites>
+  <testsuite name="Test Suite" device="NJPVGQCISGBU5HSG" tests="2" failures="2" time="168.452" timestamp="2026-11-23T15:06:19">
+    <testcase id="01_auth_validation" name="01_auth_validation" classname="01_auth_validation" file=".maestro\01_auth_validation.yaml" time="56.329" timestamp="2026-11-23T15:06:19" status="ERROR">
+      <failure>Element not found: Text matching regex: Sign In</failure>
+    </testcase>
+    <testcase id="02_register_and_budget" name="02_register_and_budget" classname="02_register_and_budget" file=".maestro\02_register_and_budget.yaml" time="112.016" timestamp="2026-11-23T15:07:16" status="ERROR">
+      <failure>Assertion is false: "Required" is visible</failure>
+    </testcase>
+  </testsuite>
+</testsuites>
